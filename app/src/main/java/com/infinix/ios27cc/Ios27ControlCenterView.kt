@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -69,16 +70,16 @@ class Ios27ControlCenterView(
 
     init {
         orientation = VERTICAL
-        setPadding(dp(16), dp(22), dp(16), dp(20))
+        setPadding(dp(20), dp(34), dp(20), dp(24))
         gravity = Gravity.CENTER_HORIZONTAL
         isClickable = true
 
         buildHeaderAndStatus()
-        addSpacer(10)
+        addSpacer(14)
         buildRow1ConnectivityAndMedia()
-        addSpacer(12)
+        addSpacer(14)
         buildRow2ControlsAndSliders()
-        addSpacer(12)
+        addSpacer(14)
         buildRow3BottomCircles()
 
         try {
@@ -140,27 +141,30 @@ class Ios27ControlCenterView(
         val status = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(2))
+            setPadding(dp(4), dp(8), dp(4), dp(2))
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
+        val sigIcon = IconView(context, IconType.SIGNAL, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(16), dp(11)).apply { marginEnd = dp(5) }
+        }
         val netText = TextView(context).apply {
-            text = "\u2582\u2584\u2586\u2588  Infinix"
-            setTextColor(Color.argb(230, 255, 255, 255))
-            textSize = 11.5f
+            text = "Infinix"
+            setTextColor(Color.argb(240, 255, 255, 255))
+            textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
         batteryText = TextView(context).apply {
             text = "100%"
-            setTextColor(Color.argb(235, 255, 255, 255))
-            textSize = 11.5f
+            setTextColor(Color.argb(240, 255, 255, 255))
+            textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(0, 0, dp(4), 0)
+            setPadding(0, 0, dp(5), 0)
         }
         val batIcon = IconView(context, IconType.BATTERY, Color.WHITE).apply {
-            layoutParams = LayoutParams(dp(18), dp(12))
+            layoutParams = LayoutParams(dp(22), dp(12))
         }
-        status.addView(netText); status.addView(batteryText); status.addView(batIcon)
+        status.addView(sigIcon); status.addView(netText); status.addView(batteryText); status.addView(batIcon)
         addView(status)
     }
 
@@ -169,47 +173,56 @@ class Ios27ControlCenterView(
             orientation = HORIZONTAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
+        val cardRadius = dpF(32f)
 
         val connCard = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = LiquidGlassGelDrawable(dpF(cornerRadiusDp.toFloat()), glassTintPercent, false, 0)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            layoutParams = LayoutParams(0, dp(164), 1f).apply { marginEnd = dp(8) }
+            background = LiquidGlassGelDrawable(cardRadius, glassTintPercent, false, 0)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LayoutParams(0, dp(168), 1f).apply { marginEnd = dp(8) }
         }
         val rTop = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        airBtn = gelIconCircle(IconType.AIRPLANE, 56, 99f) { toggleAirplane() }
-        btBtn = gelIconCircle(IconType.BLUETOOTH, 56, 99f) { toggleBluetooth() }
+        airBtn = gelIconCircle(IconType.AIRPLANE, 58, 99f) { toggleAirplane() }
+        btBtn = gelIconCircle(IconType.BLUETOOTH, 58, 99f) { toggleBluetooth() }
         rTop.addView(airBtn); rTop.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) }); rTop.addView(btBtn)
 
         val rBot = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        wifiBtn = gelIconCircle(IconType.WIFI, 56, 99f) { toggleWifi() }
-        dataBtn = gelIconCircle(IconType.DATA, 56, 99f) { toggleData() }
+        wifiBtn = gelIconCircle(IconType.WIFI, 58, 99f) { toggleWifi() }
+        dataBtn = gelIconCircle(IconType.DATA, 58, 99f) { toggleData() }
         rBot.addView(wifiBtn); rBot.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) }); rBot.addView(dataBtn)
         connCard.addView(rTop); connCard.addView(rBot)
 
         val mediaWrap = FrameLayout(context).apply {
-            background = LiquidGlassGelDrawable(dpF(cornerRadiusDp.toFloat()), glassTintPercent, false, 0)
+            background = LiquidGlassGelDrawable(cardRadius, glassTintPercent, false, 0)
             clipToOutline = true
-            layoutParams = LayoutParams(0, dp(164), 1f).apply { marginStart = dp(8) }
+            layoutParams = LayoutParams(0, dp(168), 1f).apply { marginStart = dp(8) }
         }
         mediaArtView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.45f
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         mediaWrap.addView(mediaArtView)
+
+        val scrim = View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(30, 0, 0, 0), Color.argb(175, 10, 12, 18))
+            )
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        mediaWrap.addView(scrim)
 
         val mediaOverlay = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.BOTTOM or Gravity.START
             setPadding(dp(14), dp(14), dp(14), dp(12))
-            background = LiquidGlassGelDrawable(dpF(cornerRadiusDp.toFloat()), glassTintPercent, false, 0)
+            background = LiquidGlassGelDrawable(cardRadius, 0, false, 0)
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         val topMedia = LinearLayout(context).apply {
@@ -217,8 +230,8 @@ class Ios27ControlCenterView(
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
         topMedia.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) })
-        topMedia.addView(IconView(context, IconType.MUSIC_WAVE, Color.argb(220, 255, 255, 255)).apply {
-            layoutParams = LayoutParams(dp(20), dp(20))
+        topMedia.addView(IconView(context, IconType.MUSIC_WAVE, Color.argb(235, 255, 255, 255)).apply {
+            layoutParams = LayoutParams(dp(18), dp(18))
         })
 
         mediaTitle = TextView(context).apply {
@@ -227,9 +240,9 @@ class Ios27ControlCenterView(
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         mediaArtist = TextView(context).apply {
-            text = "Tap Play"; setTextColor(Color.argb(185, 255, 255, 255)); textSize = 11.5f
+            text = "Tap Play"; setTextColor(Color.argb(200, 255, 255, 255)); textSize = 11.5f
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(1), 0, dp(8))
+            setPadding(0, dp(1), 0, dp(10))
         }
         val mCtrls = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER
@@ -237,7 +250,7 @@ class Ios27ControlCenterView(
         }
         val prevB = flatIconBtn(IconType.PREV) { sendMediaAction(0) }
         val playWrap = FrameLayout(context).apply {
-            layoutParams = LayoutParams(dp(40), dp(32))
+            layoutParams = LayoutParams(dp(42), dp(32))
             setPadding(dp(8), dp(4), dp(8), dp(4))
             playIconView = IconView(context, IconType.PLAY, Color.WHITE).apply {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -258,7 +271,7 @@ class Ios27ControlCenterView(
     private fun buildRow2ControlsAndSliders() {
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(148))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(154))
         }
 
         val leftCol = LinearLayout(context).apply {
@@ -269,23 +282,23 @@ class Ios27ControlCenterView(
             orientation = HORIZONTAL; gravity = Gravity.CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        rotBtn = gelIconCircle(IconType.ROTATE_LOCK, 64, 99f) { toggleAutoRotate() }
-        val mirrorBtn = gelIconCircle(IconType.MIRROR, 64, 99f) { openIntent("android.settings.CAST_SETTINGS") }
+        rotBtn = gelIconCircle(IconType.ROTATE_LOCK, 68, 99f) { toggleAutoRotate() }
+        val mirrorBtn = gelIconCircle(IconType.MIRROR, 68, 99f) { openIntent("android.settings.CAST_SETTINGS") }
         circlesRow.addView(rotBtn)
-        circlesRow.addView(View(context).apply { layoutParams = LayoutParams(dp(14), 1) })
+        circlesRow.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) })
         circlesRow.addView(mirrorBtn)
 
         focusBtn = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), 0, dp(18), 0)
+            setPadding(dp(20), 0, dp(20), 0)
             background = LiquidGlassGelDrawable(dpF(99f), glassTintPercent, false, 0)
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(62)).apply { topMargin = dp(12) }
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68)).apply { topMargin = dp(14) }
         }
         val moonIcon = IconView(context, IconType.MOON, Color.WHITE).apply {
-            layoutParams = LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) }
+            layoutParams = LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(12) }
         }
         focusLabel = TextView(context).apply {
-            text = "Focus"; setTextColor(Color.WHITE); textSize = 14.5f
+            text = "Focus"; setTextColor(Color.WHITE); textSize = 15f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         focusBtn.addView(moonIcon); focusBtn.addView(focusLabel)
@@ -297,9 +310,13 @@ class Ios27ControlCenterView(
             orientation = HORIZONTAL
             layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(8) }
         }
-        val bRes = createGelVerticalSlider(IconType.SUN, { getBright() }, { setBright(it) })
+        val bRes = createGelVerticalSlider(
+            IconType.SUN, Color.parseColor("#FF9F0A"), { getBright() }, { setBright(it) }
+        )
         brightnessUpdate = bRes.second
-        val vRes = createGelVerticalSlider(IconType.VOLUME, { getVol() }, { setVol(it) })
+        val vRes = createGelVerticalSlider(
+            IconType.VOLUME, Color.parseColor("#38BDF8"), { getVol() }, { setVol(it) }
+        )
         volumeUpdate = vRes.second
 
         rightSliders.addView(bRes.first.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) } })
@@ -312,12 +329,12 @@ class Ios27ControlCenterView(
     private fun buildRow3BottomCircles() {
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(70))
         }
-        flashBtn = gelIconCircle(IconType.FLASH, 64, 99f) { toggleFlash() }
-        val timerBtn = gelIconCircle(IconType.TIMER, 64, 99f) { openClockTimer() }
-        val calcBtn = gelIconCircle(IconType.CALC, 64, 99f) { openAppByCategory(Intent.CATEGORY_APP_CALCULATOR, "calculator") }
-        val camBtn = gelIconCircle(IconType.CAMERA, 64, 99f) { openIntent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) }
+        flashBtn = gelIconCircle(IconType.FLASH, 68, 99f) { toggleFlash() }
+        val timerBtn = gelIconCircle(IconType.TIMER, 68, 99f) { openClockTimer() }
+        val calcBtn = gelIconCircle(IconType.CALC, 68, 99f) { openAppByCategory(Intent.CATEGORY_APP_CALCULATOR, "calculator") }
+        val camBtn = gelIconCircle(IconType.CAMERA, 68, 99f) { openIntent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) }
 
         val gap = { View(context).apply { layoutParams = LayoutParams(0, 1, 1f) } }
         row.addView(flashBtn); row.addView(gap())
@@ -330,30 +347,42 @@ class Ios27ControlCenterView(
     @SuppressLint("ClickableViewAccessibility")
     private fun createGelVerticalSlider(
         iconType: IconType,
+        iconTint: Int,
         getter: () -> Float,
         setter: (Float) -> Unit
     ): Pair<FrameLayout, () -> Unit> {
+        val capsuleR = dpF(32f)
         val wrap = FrameLayout(context).apply {
-            background = LiquidGlassGelDrawable(dpF(26f), glassTintPercent, false, 0)
+            background = LiquidGlassGelDrawable(capsuleR, glassTintPercent, false, 0)
             clipToOutline = true
             isClickable = true
         }
         val fill = View(context).apply {
-            background = LiquidGlassGelDrawable(dpF(22f), 85, true, Color.argb(235, 255, 255, 255))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(Color.argb(238, 250, 251, 255))
+            }
         }
         wrap.addView(fill, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM))
-        val iconView = IconView(context, iconType, Color.argb(210, 45, 48, 56)).apply {
+
+        val iconView = IconView(context, iconType, iconTint).apply {
             layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = dp(14)
+                bottomMargin = dp(16)
             }
         }
         wrap.addView(iconView)
 
-        var prog = getter().coerceIn(0.06f, 1f)
+        val rimOverlay = View(context).apply {
+            background = LiquidGlassGelDrawable(capsuleR, 0, false, 0)
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        wrap.addView(rimOverlay)
+
+        var prog = getter().coerceIn(0.10f, 1f)
         val applyHeight = {
             if (wrap.height > 0) {
                 fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).apply {
-                    height = (wrap.height * prog).roundToInt().coerceAtLeast(dp(12))
+                    height = (wrap.height * prog).roundToInt().coerceAtLeast(dp(18))
                 }
             }
         }
@@ -364,11 +393,11 @@ class Ios27ControlCenterView(
                 MotionEvent.ACTION_DOWN -> {
                     v.animate().scaleX(0.95f).scaleY(0.97f).setDuration(80).start()
                     v.parent?.requestDisallowInterceptTouchEvent(true)
-                    prog = 1f - (e.y / v.height.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    prog = 1f - (e.y / v.height.coerceAtLeast(1).toFloat()).coerceIn(0.02f, 1f)
                     applyHeight(); setter(prog); true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    prog = 1f - (e.y / v.height.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    prog = 1f - (e.y / v.height.coerceAtLeast(1).toFloat()).coerceIn(0.02f, 1f)
                     applyHeight(); setter(prog); true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -380,7 +409,7 @@ class Ios27ControlCenterView(
         }
         interactiveViews.add(wrap)
         val updater: () -> Unit = {
-            prog = getter().coerceIn(0.06f, 1f)
+            prog = getter().coerceIn(0.10f, 1f)
             applyHeight()
         }
         return Pair(wrap, updater)
@@ -391,7 +420,7 @@ class Ios27ControlCenterView(
             background = LiquidGlassGelDrawable(dpF(radiusDp), glassTintPercent, false, 0)
             layoutParams = LayoutParams(dp(sizeDp), dp(sizeDp))
         }
-        val icSize = (sizeDp * 0.44f).roundToInt()
+        val icSize = (sizeDp * 0.42f).roundToInt()
         val ic = IconView(context, type, Color.WHITE).apply {
             layoutParams = FrameLayout.LayoutParams(dp(icSize), dp(icSize), Gravity.CENTER)
         }
@@ -428,8 +457,7 @@ class Ios27ControlCenterView(
     }
 
     private fun updateGelState(view: View, active: Boolean, activeColor: Int, activeIconCol: Int, offIconCol: Int) {
-        val r = if (view === focusBtn) dpF(99f) else dpF(99f)
-        view.background = LiquidGlassGelDrawable(r, glassTintPercent, active, activeColor)
+        view.background = LiquidGlassGelDrawable(dpF(99f), glassTintPercent, active, activeColor)
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
                 val c = view.getChildAt(i)
@@ -464,9 +492,7 @@ class Ios27ControlCenterView(
     private fun toggleData() {
         val next = !isDataOn()
         var ok = false
-        try {
-            telMgr?.let { it.isDataEnabled = next; ok = true }
-        } catch (_: Throwable) {}
+        try { telMgr?.let { it.isDataEnabled = next; ok = true } } catch (_: Throwable) {}
         if (!ok) openIntent("android.settings.panel.action.INTERNET_CONNECTIVITY", Settings.ACTION_DATA_ROAMING_SETTINGS)
         postDelayed({ refreshStates() }, 300)
     }
@@ -521,14 +547,20 @@ class Ios27ControlCenterView(
         } catch (_: Throwable) { openIntent(Settings.ACTION_DISPLAY_SETTINGS) }
     }
 
-    private fun getBright(): Float = try {
-        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
-    } catch (_: Throwable) { 0.5f }
+    private fun getBright(): Float {
+        try {
+            val f = Settings.System.getFloat(context.contentResolver, "screen_brightness_float", -1f)
+            if (f in 0f..1f) return f
+            return Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+        } catch (_: Throwable) { return 0.5f }
+    }
 
     private fun setBright(p: Float) {
+        val c = p.coerceIn(0.02f, 1f)
         try {
             Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
-            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (p * 255).roundToInt().coerceIn(5, 255))
+            Settings.System.putFloat(context.contentResolver, "screen_brightness_float", c)
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (c * 255).roundToInt().coerceIn(5, 255))
         } catch (_: Throwable) {}
     }
 
@@ -586,8 +618,7 @@ class Ios27ControlCenterView(
 
     private fun openAppByCategory(cat: String, pkgKeyword: String) {
         try {
-            val i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, cat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(i)
+            context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, cat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         } catch (_: Throwable) {}
         try {
@@ -610,7 +641,7 @@ class Ios27ControlCenterView(
     private fun dp(v: Int): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).roundToInt()
     private fun dpF(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 
-    enum class IconType { PLUS, POWER, BATTERY, AIRPLANE, BLUETOOTH, WIFI, DATA, MUSIC_WAVE, PREV, PLAY, PAUSE, NEXT, ROTATE_LOCK, MIRROR, MOON, SUN, VOLUME, FLASH, TIMER, CALC, CAMERA }
+    enum class IconType { PLUS, POWER, SIGNAL, BATTERY, AIRPLANE, BLUETOOTH, WIFI, DATA, MUSIC_WAVE, PREV, PLAY, PAUSE, NEXT, ROTATE_LOCK, MIRROR, MOON, SUN, VOLUME, FLASH, TIMER, CALC, CAMERA }
 
     private class IconView(ctx: Context, private var type: IconType, private var col: Int) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -623,71 +654,72 @@ class Ios27ControlCenterView(
             p.color = col
             when (type) {
                 IconType.PLUS -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.13f
-                    canvas.drawLine(cx - s * 0.28f, cy, cx + s * 0.28f, cy, p)
-                    canvas.drawLine(cx, cy - s * 0.28f, cx, cy + s * 0.28f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.12f
+                    canvas.drawLine(cx - s * 0.27f, cy, cx + s * 0.27f, cy, p)
+                    canvas.drawLine(cx, cy - s * 0.27f, cx, cy + s * 0.27f, p)
                 }
                 IconType.POWER -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.13f
-                    val r = s * 0.30f
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.12f
+                    val r = s * 0.29f
                     canvas.drawArc(cx - r, cy - r, cx + r, cy + r, -55f, 290f, false, p)
                     canvas.drawLine(cx, cy - r * 1.15f, cx, cy, p)
                 }
-                IconType.BATTERY -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = h * 0.14f
-                    canvas.drawRoundRect(1f, 1f, w - 3f, h - 1f, 3f, 3f, p)
+                IconType.SIGNAL -> {
                     p.style = Paint.Style.FILL
-                    canvas.drawRoundRect(3f, 3f, w - 5f, h - 3f, 2f, 2f, p)
+                    val bw = w * 0.17f; val gap = w * 0.08f
+                    for (i in 0..3) {
+                        val bh = h * (0.30f + i * 0.22f)
+                        val x = i * (bw + gap)
+                        canvas.drawRoundRect(x, h - bh, x + bw, h, bw / 2f, bw / 2f, p)
+                    }
+                }
+                IconType.BATTERY -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = h * 0.13f
+                    canvas.drawRoundRect(1f, 1.5f, w - 4f, h - 1.5f, h * 0.30f, h * 0.30f, p)
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(3.5f, 3.8f, w - 7f, h - 3.8f, h * 0.18f, h * 0.18f, p)
+                    canvas.drawRoundRect(w - 3f, h * 0.32f, w - 0.5f, h * 0.68f, 2f, 2f, p)
                 }
                 IconType.WIFI -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.11f
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.105f
                     for (i in 1..3) {
-                        val r = s * (0.17f * i)
+                        val r = s * (0.165f * i)
                         canvas.drawArc(cx - r, cy + s * 0.18f - r, cx + r, cy + s * 0.18f + r, -135f, 90f, false, p)
                     }
                     p.style = Paint.Style.FILL
-                    canvas.drawCircle(cx, cy + s * 0.24f, s * 0.08f, p)
+                    canvas.drawCircle(cx, cy + s * 0.24f, s * 0.075f, p)
                 }
                 IconType.AIRPLANE -> {
                     p.style = Paint.Style.FILL
                     val path = Path().apply {
-                        moveTo(cx, cy - s * 0.36f)
-                        lineTo(cx + s * 0.09f, cy - s * 0.10f)
-                        lineTo(cx + s * 0.36f, cy + s * 0.06f)
-                        lineTo(cx + s * 0.36f, cy + s * 0.15f)
-                        lineTo(cx + s * 0.09f, cy + s * 0.08f)
-                        lineTo(cx + s * 0.08f, cy + s * 0.26f)
-                        lineTo(cx + s * 0.18f, cy + s * 0.34f)
-                        lineTo(cx + s * 0.18f, cy + s * 0.40f)
-                        lineTo(cx, cy + s * 0.34f)
-                        lineTo(cx - s * 0.18f, cy + s * 0.40f)
-                        lineTo(cx - s * 0.18f, cy + s * 0.34f)
-                        lineTo(cx - s * 0.08f, cy + s * 0.26f)
-                        lineTo(cx - s * 0.09f, cy + s * 0.08f)
-                        lineTo(cx - s * 0.36f, cy + s * 0.15f)
-                        lineTo(cx - s * 0.36f, cy + s * 0.06f)
-                        lineTo(cx - s * 0.09f, cy - s * 0.10f)
-                        close()
+                        moveTo(cx, cy - s * 0.36f); lineTo(cx + s * 0.09f, cy - s * 0.10f)
+                        lineTo(cx + s * 0.36f, cy + s * 0.06f); lineTo(cx + s * 0.36f, cy + s * 0.15f)
+                        lineTo(cx + s * 0.09f, cy + s * 0.08f); lineTo(cx + s * 0.08f, cy + s * 0.26f)
+                        lineTo(cx + s * 0.18f, cy + s * 0.34f); lineTo(cx + s * 0.18f, cy + s * 0.40f)
+                        lineTo(cx, cy + s * 0.34f); lineTo(cx - s * 0.18f, cy + s * 0.40f)
+                        lineTo(cx - s * 0.18f, cy + s * 0.34f); lineTo(cx - s * 0.08f, cy + s * 0.26f)
+                        lineTo(cx - s * 0.09f, cy + s * 0.08f); lineTo(cx - s * 0.36f, cy + s * 0.15f)
+                        lineTo(cx - s * 0.36f, cy + s * 0.06f); lineTo(cx - s * 0.09f, cy - s * 0.10f); close()
                     }
                     canvas.drawPath(path, p)
                 }
                 IconType.BLUETOOTH -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.10f
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.095f
                     val path = Path().apply {
-                        moveTo(cx - s * 0.18f, cy - s * 0.18f); lineTo(cx + s * 0.18f, cy + s * 0.16f)
-                        lineTo(cx, cy + s * 0.34f); lineTo(cx, cy - s * 0.34f)
-                        lineTo(cx + s * 0.18f, cy - s * 0.16f); lineTo(cx - s * 0.18f, cy + s * 0.18f)
+                        moveTo(cx - s * 0.17f, cy - s * 0.17f); lineTo(cx + s * 0.17f, cy + s * 0.15f)
+                        lineTo(cx, cy + s * 0.33f); lineTo(cx, cy - s * 0.33f)
+                        lineTo(cx + s * 0.17f, cy - s * 0.15f); lineTo(cx - s * 0.17f, cy + s * 0.17f)
                     }
                     canvas.drawPath(path, p)
                 }
                 IconType.DATA -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.10f
-                    canvas.drawLine(cx - s * 0.14f, cy - s * 0.26f, cx - s * 0.14f, cy + s * 0.26f, p)
-                    canvas.drawLine(cx - s * 0.26f, cy - s * 0.12f, cx - s * 0.14f, cy - s * 0.28f, p)
-                    canvas.drawLine(cx - s * 0.02f, cy - s * 0.12f, cx - s * 0.14f, cy - s * 0.28f, p)
-                    canvas.drawLine(cx + s * 0.14f, cy - s * 0.26f, cx + s * 0.14f, cy + s * 0.26f, p)
-                    canvas.drawLine(cx + s * 0.02f, cy + s * 0.12f, cx + s * 0.14f, cy + s * 0.28f, p)
-                    canvas.drawLine(cx + s * 0.26f, cy + s * 0.12f, cx + s * 0.14f, cy + s * 0.28f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.095f
+                    canvas.drawLine(cx - s * 0.13f, cy - s * 0.25f, cx - s * 0.13f, cy + s * 0.25f, p)
+                    canvas.drawLine(cx - s * 0.24f, cy - s * 0.12f, cx - s * 0.13f, cy - s * 0.27f, p)
+                    canvas.drawLine(cx - s * 0.02f, cy - s * 0.12f, cx - s * 0.13f, cy - s * 0.27f, p)
+                    canvas.drawLine(cx + s * 0.13f, cy - s * 0.25f, cx + s * 0.13f, cy + s * 0.25f, p)
+                    canvas.drawLine(cx + s * 0.02f, cy + s * 0.12f, cx + s * 0.13f, cy + s * 0.27f, p)
+                    canvas.drawLine(cx + s * 0.24f, cy + s * 0.12f, cx + s * 0.13f, cy + s * 0.27f, p)
                 }
                 IconType.MUSIC_WAVE -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.12f
@@ -726,7 +758,7 @@ class Ios27ControlCenterView(
                 }
                 IconType.ROTATE_LOCK -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
-                    val r = s * 0.32f
+                    val r = s * 0.31f
                     canvas.drawArc(cx - r, cy - r, cx + r, cy + r, 30f, 270f, false, p)
                     p.style = Paint.Style.FILL
                     canvas.drawRoundRect(cx - s * 0.14f, cy - s * 0.04f, cx + s * 0.14f, cy + s * 0.18f, 4f, 4f, p)
@@ -734,9 +766,9 @@ class Ios27ControlCenterView(
                     canvas.drawArc(cx - s * 0.09f, cy - s * 0.18f, cx + s * 0.09f, cy + s * 0.02f, 180f, 180f, false, p)
                 }
                 IconType.MIRROR -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
-                    canvas.drawRoundRect(cx - s * 0.30f, cy - s * 0.26f, cx + s * 0.12f, cy + s * 0.14f, 5f, 5f, p)
-                    canvas.drawRoundRect(cx - s * 0.12f, cy - s * 0.10f, cx + s * 0.30f, cy + s * 0.28f, 5f, 5f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    canvas.drawRoundRect(cx - s * 0.28f, cy - s * 0.25f, cx + s * 0.12f, cy + s * 0.13f, 5f, 5f, p)
+                    canvas.drawRoundRect(cx - s * 0.12f, cy - s * 0.09f, cx + s * 0.28f, cy + s * 0.27f, 5f, 5f, p)
                 }
                 IconType.MOON -> {
                     p.style = Paint.Style.FILL
@@ -749,12 +781,12 @@ class Ios27ControlCenterView(
                 }
                 IconType.SUN -> {
                     p.style = Paint.Style.FILL; canvas.drawCircle(cx, cy, s * 0.18f, p)
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.095f
                     for (a in 0 until 360 step 45) {
                         val rad = Math.toRadians(a.toDouble())
                         canvas.drawLine(
                             cx + (cos(rad) * s * 0.26f).toFloat(), cy + (sin(rad) * s * 0.26f).toFloat(),
-                            cx + (cos(rad) * s * 0.38f).toFloat(), cy + (sin(rad) * s * 0.38f).toFloat(), p
+                            cx + (cos(rad) * s * 0.39f).toFloat(), cy + (sin(rad) * s * 0.39f).toFloat(), p
                         )
                     }
                 }
@@ -771,7 +803,7 @@ class Ios27ControlCenterView(
                     canvas.drawArc(cx + s * 0.04f, cy - s * 0.30f, cx + s * 0.34f, cy + s * 0.30f, -55f, 110f, false, p)
                 }
                 IconType.FLASH -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
                     val path = Path().apply {
                         moveTo(cx - s * 0.18f, cy - s * 0.32f); lineTo(cx + s * 0.18f, cy - s * 0.32f)
                         lineTo(cx + s * 0.10f, cy - s * 0.10f); lineTo(cx + s * 0.10f, cy + s * 0.34f)
@@ -781,25 +813,25 @@ class Ios27ControlCenterView(
                     canvas.drawCircle(cx, cy + s * 0.06f, s * 0.04f, p)
                 }
                 IconType.TIMER -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
-                    canvas.drawCircle(cx, cy + s * 0.05f, s * 0.30f, p)
-                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.34f, cx + s * 0.10f, cy - s * 0.34f, p)
-                    canvas.drawLine(cx, cy + s * 0.05f, cx + s * 0.14f, cy - s * 0.10f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    canvas.drawCircle(cx, cy + s * 0.05f, s * 0.29f, p)
+                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.33f, cx + s * 0.10f, cy - s * 0.33f, p)
+                    canvas.drawLine(cx, cy + s * 0.05f, cx + s * 0.14f, cy - s * 0.09f, p)
                 }
                 IconType.CALC -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.08f
-                    canvas.drawRoundRect(cx - s * 0.26f, cy - s * 0.32f, cx + s * 0.26f, cy + s * 0.32f, 6f, 6f, p)
+                    canvas.drawRoundRect(cx - s * 0.25f, cy - s * 0.31f, cx + s * 0.25f, cy + s * 0.31f, 6f, 6f, p)
                     p.style = Paint.Style.FILL
-                    canvas.drawRoundRect(cx - s * 0.16f, cy - s * 0.22f, cx + s * 0.16f, cy - s * 0.08f, 2f, 2f, p)
+                    canvas.drawRoundRect(cx - s * 0.15f, cy - s * 0.21f, cx + s * 0.15f, cy - s * 0.07f, 2f, 2f, p)
                     for (r in 0..1) for (c in 0..2) {
-                        canvas.drawCircle(cx - s * 0.13f + c * s * 0.13f, cy + s * 0.04f + r * s * 0.14f, s * 0.04f, p)
+                        canvas.drawCircle(cx - s * 0.12f + c * s * 0.12f, cy + s * 0.04f + r * s * 0.13f, s * 0.038f, p)
                     }
                 }
                 IconType.CAMERA -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
-                    canvas.drawRoundRect(cx - s * 0.32f, cy - s * 0.20f, cx + s * 0.32f, cy + s * 0.26f, 7f, 7f, p)
-                    canvas.drawCircle(cx, cy + s * 0.03f, s * 0.13f, p)
-                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.26f, cx + s * 0.10f, cy - s * 0.26f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    canvas.drawRoundRect(cx - s * 0.31f, cy - s * 0.20f, cx + s * 0.31f, cy + s * 0.25f, 7f, 7f, p)
+                    canvas.drawCircle(cx, cy + s * 0.025f, s * 0.13f, p)
+                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.25f, cx + s * 0.10f, cy - s * 0.25f, p)
                 }
             }
         }
@@ -816,6 +848,12 @@ class Ios27ControlCenterView(
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val rect = RectF()
 
+        override fun getOutline(outline: Outline) {
+            val b = bounds
+            val r = min(radiusPx, min(b.width(), b.height()) / 2f)
+            outline.setRoundRect(b, r)
+        }
+
         override fun draw(canvas: Canvas) {
             rect.set(bounds)
             val r = min(radiusPx, min(rect.width(), rect.height()) / 2f)
@@ -823,54 +861,53 @@ class Ios27ControlCenterView(
             if (active) {
                 bodyPaint.shader = LinearGradient(
                     0f, rect.top, 0f, rect.bottom,
-                    activeColor, adjustAlpha(activeColor, 200), Shader.TileMode.CLAMP
+                    activeColor, adjustAlpha(activeColor, 215), Shader.TileMode.CLAMP
                 )
-            } else {
-                val topAlpha = (42 + tintPercent * 1.15f).roundToInt().coerceIn(32, 180)
-                val botAlpha = (62 + tintPercent * 1.25f).roundToInt().coerceIn(48, 210)
+                canvas.drawRoundRect(rect, r, r, bodyPaint)
+            } else if (tintPercent > 0) {
+                // Kaca kristal bening (jauh lebih transparan agar blur wallpaper di belakang bersinar)
+                val aTop = (20 + tintPercent * 0.72f).roundToInt().coerceIn(18, 125)
+                val aBot = (36 + tintPercent * 0.85f).roundToInt().coerceIn(28, 150)
                 bodyPaint.shader = LinearGradient(
                     0f, rect.top, 0f, rect.bottom,
-                    Color.argb(topAlpha, 45, 48, 60),
-                    Color.argb(botAlpha, 22, 24, 32),
+                    Color.argb(aTop, 255, 255, 255).let { Color.argb(aTop, 30, 34, 46) },
+                    Color.argb(aBot, 16, 18, 26),
                     Shader.TileMode.CLAMP
                 )
+                canvas.drawRoundRect(rect, r, r, bodyPaint)
             }
-            canvas.drawRoundRect(rect, r, r, bodyPaint)
 
-            // Efek lengkung gel 3D (pantulan cahaya atas + pantulan bawah)
+            // Kilau halus di tepi atas & bawah saja (tengah bening murni seperti kaca iPhone!)
             val inset = 2f
             val innerRect = RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
             sheenPaint.shader = LinearGradient(
                 0f, innerRect.top, 0f, innerRect.bottom,
                 intArrayOf(
-                    Color.argb(if (active) 105 else 68, 255, 255, 255),
-                    Color.argb(12, 255, 255, 255),
+                    Color.argb(if (active) 95 else 46, 255, 255, 255),
                     Color.argb(0, 255, 255, 255),
-                    Color.argb(if (active) 55 else 38, 255, 255, 255)
+                    Color.argb(0, 255, 255, 255),
+                    Color.argb(if (active) 40 else 24, 255, 255, 255)
                 ),
-                floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                floatArrayOf(0f, 0.22f, 0.80f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawRoundRect(innerRect, maxOf(1f, r - inset), maxOf(1f, r - inset), sheenPaint)
 
-            // Garis tepi refraksi kaca (specular rim)
-            rimPaint.strokeWidth = 2.4f
+            // Garis tepi refraksi kaca tajam diagonal (kiri atas & kanan bawah berkilau)
+            rimPaint.strokeWidth = 2.6f
             rimPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
-                    Color.argb(if (active) 200 else 155, 255, 255, 255),
-                    Color.argb(38, 255, 255, 255),
-                    Color.argb(if (active) 160 else 115, 255, 255, 255)
+                    Color.argb(if (active) 220 else 190, 255, 255, 255),
+                    Color.argb(26, 255, 255, 255),
+                    Color.argb(24, 255, 255, 255),
+                    Color.argb(if (active) 170 else 135, 255, 255, 255)
                 ),
-                floatArrayOf(0f, 0.5f, 1f),
+                floatArrayOf(0f, 0.35f, 0.65f, 1f),
                 Shader.TileMode.CLAMP
             )
-            val strokeInset = 1.2f
-            canvas.drawRoundRect(
-                rect.left + strokeInset, rect.top + strokeInset,
-                rect.right - strokeInset, rect.bottom - strokeInset,
-                r, r, rimPaint
-            )
+            val s = 1.3f
+            canvas.drawRoundRect(rect.left + s, rect.top + s, rect.right - s, rect.bottom - s, r, r, rimPaint)
         }
 
         private fun adjustAlpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
