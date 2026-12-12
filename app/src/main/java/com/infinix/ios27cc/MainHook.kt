@@ -1,5 +1,6 @@
 package com.infinix.ios27cc
 
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -19,14 +20,17 @@ class MainHook : IXposedHookLoadPackage {
         private const val VIEW_TAG = "IOS27_LIQUID_GLASS_CC"
     }
 
-    private var dumpedFields = false
+    @Volatile private var activeCtrl: Any? = null
+    @Volatile private var activeIosView: Ios27ControlCenterView? = null
+    @Volatile private var activeRootView: View? = null
+    @Volatile private var touchCaptured = false
+    private var hookedRootDispatch = false
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
 
         val prefs = XSharedPreferences(MODULE_PKG, PREFS_NAME)
         prefs.makeWorldReadable()
-        XposedBridge.log("$TAG Aktif di com.android.systemui")
 
         val ctrlClass = XposedHelpers.findClassIfExists(
             "com.transsion.systemui.controlcenter.ControlCenterController",
@@ -34,13 +38,6 @@ class MainHook : IXposedHookLoadPackage {
         )
 
         if (ctrlClass != null) {
-            XposedBridge.log("$TAG Menemukan ControlCenterController")
-            XposedBridge.hookAllConstructors(ctrlClass, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    param.thisObject?.let { dumpFieldsOnce(it) }
-                }
-            })
-
             for (method in ctrlClass.declaredMethods) {
                 val n = method.name.lowercase()
                 if (n.contains("qs") || n.contains("view") || n.contains("panel") ||
@@ -48,7 +45,9 @@ class MainHook : IXposedHookLoadPackage {
                 ) {
                     XposedBridge.hookMethod(method, object : XC_MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
-                            param.thisObject?.let { tryInject(it, prefs) }
+                            val ctrl = param.thisObject ?: return
+                            activeCtrl = ctrl
+                            tryInject(ctrl, prefs)
                         }
                     })
                 }
@@ -67,29 +66,20 @@ class MainHook : IXposedHookLoadPackage {
                         if (param.args.size < 2) return
                         val surfaces = param.args[0] ?: return
                         val listening = param.args[1] as? Boolean ?: return
-                        if (!listening) return
                         val ctrl = try {
                             XposedHelpers.callMethod(surfaces, "getControlCenterController")
                         } catch (_: Throwable) { null } ?: return
-                        dumpFieldsOnce(ctrl)
-                        tryInject(ctrl, prefs)
+                        activeCtrl = ctrl
+                        if (listening) {
+                            tryInject(ctrl, prefs)
+                            activeIosView?.post { activeIosView?.refreshStates() }
+                        } else {
+                            touchCaptured = false
+                        }
                     }
                 })
             } catch (_: Throwable) {}
         }
-    }
-
-    private fun dumpFieldsOnce(ctrl: Any) {
-        if (dumpedFields) return
-        dumpedFields = true
-        try {
-            val info = ctrl.javaClass.declaredFields.joinToString("\n") { f ->
-                f.isAccessible = true
-                val v = try { f.get(ctrl)?.javaClass?.name ?: "null" } catch (_: Throwable) { "?" }
-                "  - ${f.name} (${f.type.simpleName}) = $v"
-            }
-            XposedBridge.log("$TAG Fields:\n$info")
-        } catch (_: Throwable) {}
     }
 
     private fun tryInject(ctrl: Any, prefs: XSharedPreferences) {
@@ -123,27 +113,106 @@ class MainHook : IXposedHookLoadPackage {
         val parent = target.parent as? ViewGroup
 
         val container: ViewGroup = if (isCompose && parent != null) {
-            if (parent.findViewWithTag<View>(VIEW_TAG) != null) return
             target.visibility = View.GONE
             parent
         } else if (target is ViewGroup) {
-            if (target.findViewWithTag<View>(VIEW_TAG) != null) return
-            for (i in 0 until target.childCount) target.getChildAt(i).visibility = View.GONE
+            for (i in 0 until target.childCount) {
+                val c = target.getChildAt(i)
+                if (c.tag != VIEW_TAG) c.visibility = View.GONE
+            }
             target
         } else if (parent != null) {
-            if (parent.findViewWithTag<View>(VIEW_TAG) != null) return
             target.visibility = View.GONE
             parent
         } else return
 
-        val view = Ios27ControlCenterView(container.context, tint, radius).apply {
-            tag = VIEW_TAG
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+        var iosView = container.findViewWithTag<Ios27ControlCenterView>(VIEW_TAG)
+        if (iosView == null) {
+            iosView = Ios27ControlCenterView(container.context, tint, radius).apply {
+                tag = VIEW_TAG
+                isClickable = true
+                isFocusable = true
+                elevation = 120f
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            container.addView(iosView)
         }
-        container.addView(view)
-        XposedBridge.log("$TAG Terpasang di ${container.javaClass.name}")
+        iosView.bringToFront()
+        iosView.refreshStates()
+        activeIosView = iosView
+
+        val root = container.rootView
+        activeRootView = root
+        hookRootTouchIfNeeded(root)
+        XposedBridge.log("$TAG Siap & aktif di ${container.javaClass.name}")
+    }
+
+    private fun hookRootTouchIfNeeded(root: View) {
+        if (hookedRootDispatch) return
+        hookedRootDispatch = true
+        var cls: Class<*>? = root.javaClass
+        while (cls != null && cls != Any::class.java) {
+            val m = try {
+                cls.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java)
+            } catch (_: Throwable) { null }
+            if (m != null) {
+                XposedBridge.hookMethod(m, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (param.thisObject !== activeRootView) return
+                        val ev = param.args[0] as? MotionEvent ?: return
+                        val iosView = activeIosView ?: return
+                        if (!iosView.isAttachedToWindow || !iosView.isShown) return
+
+                        val isListening = try {
+                            activeCtrl?.let { XposedHelpers.getBooleanField(it, "mListening") } ?: true
+                        } catch (_: Throwable) { true }
+
+                        if (!isListening && !touchCaptured) return
+                        if (!isEffectivelyVisible(iosView, root)) return
+
+                        val action = ev.actionMasked
+                        if (action == MotionEvent.ACTION_DOWN) {
+                            touchCaptured = iosView.isInteractiveTouch(ev.rawX, ev.rawY)
+                        }
+
+                        if (touchCaptured) {
+                            val rootLoc = IntArray(2)
+                            val iosLoc = IntArray(2)
+                            root.getLocationOnScreen(rootLoc)
+                            iosView.getLocationOnScreen(iosLoc)
+                            val copy = MotionEvent.obtain(ev)
+                            copy.offsetLocation(
+                                (rootLoc[0] - iosLoc[0]).toFloat(),
+                                (rootLoc[1] - iosLoc[1]).toFloat()
+                            )
+                            iosView.dispatchTouchEvent(copy)
+                            copy.recycle()
+                            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                                touchCaptured = false
+                            }
+                            param.result = true
+                        }
+                    }
+                })
+                break
+            }
+            cls = cls.superclass
+        }
+    }
+
+    private fun isEffectivelyVisible(v: View, root: View): Boolean {
+        var cur: View? = v
+        while (cur != null) {
+            if (cur.visibility != View.VISIBLE || cur.alpha < 0.1f) return false
+            if (cur === root) break
+            cur = cur.parent as? View
+        }
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        val h = v.resources.displayMetrics.heightPixels
+        return loc[1] > -150 && loc[1] < h
     }
 }

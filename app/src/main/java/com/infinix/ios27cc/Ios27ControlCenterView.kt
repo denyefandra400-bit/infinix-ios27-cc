@@ -1,23 +1,36 @@
 package com.infinix.ios27cc
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.graphics.*
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.TelephonyManager
+import android.text.TextUtils
 import android.util.TypedValue
-import android.view.Gravity
-import android.view.KeyEvent
-import android.view.MotionEvent
-import android.view.View
+import android.view.*
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @SuppressLint("ViewConstructor")
 class Ios27ControlCenterView(
@@ -27,261 +40,485 @@ class Ios27ControlCenterView(
 ) : LinearLayout(context) {
 
     private var flashOn = false
+    private val interactiveViews = mutableListOf<View>()
+
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val cam = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    private val btMgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val telMgr = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+    private val notifMgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    private val batMgr = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+    private val mediaMgr = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+
+    private lateinit var batteryText: TextView
+    private lateinit var airBtn: View
+    private lateinit var btBtn: View
+    private lateinit var wifiBtn: View
+    private lateinit var dataBtn: View
+    private lateinit var rotBtn: View
+    private lateinit var focusBtn: LinearLayout
+    private lateinit var focusLabel: TextView
+    private lateinit var flashBtn: View
+    private lateinit var mediaTitle: TextView
+    private lateinit var mediaArtist: TextView
+    private lateinit var mediaArtView: ImageView
+    private lateinit var playIconView: IconView
+    private var brightnessUpdate: (() -> Unit)? = null
+    private var volumeUpdate: (() -> Unit)? = null
 
     init {
         orientation = VERTICAL
-        setPadding(dp(16), dp(28), dp(16), dp(24))
+        setPadding(dp(16), dp(22), dp(16), dp(20))
         gravity = Gravity.CENTER_HORIZONTAL
-        buildHeader()
-        addSpacer(14)
-        buildRow1()
-        addSpacer(14)
-        buildRow2()
+        isClickable = true
+
+        buildHeaderAndStatus()
+        addSpacer(10)
+        buildRow1ConnectivityAndMedia()
+        addSpacer(12)
+        buildRow2ControlsAndSliders()
+        addSpacer(12)
+        buildRow3BottomCircles()
+
+        try {
+            cam.registerTorchCallback(object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    flashOn = enabled
+                    post { updateGelState(flashBtn, enabled, Color.parseColor("#FFD60A"), Color.BLACK, Color.WHITE) }
+                }
+            }, null)
+        } catch (_: Throwable) {}
+
+        refreshStates()
     }
 
-    private fun buildHeader() {
-        val header = LinearLayout(context).apply {
+    fun isInteractiveTouch(rawX: Float, rawY: Float): Boolean {
+        val loc = IntArray(2)
+        for (v in interactiveViews) {
+            if (!v.isShown) continue
+            v.getLocationOnScreen(loc)
+            if (rawX >= loc[0] && rawX <= loc[0] + v.width &&
+                rawY >= loc[1] && rawY <= loc[1] + v.height
+            ) return true
+        }
+        return false
+    }
+
+    fun refreshStates() {
+        val cap = try { batMgr?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100 } catch (_: Throwable) { 100 }
+        batteryText.text = "$cap%"
+
+        updateGelState(airBtn, isAirplaneOn(), Color.parseColor("#FF9F0A"), Color.WHITE, Color.WHITE)
+        updateGelState(wifiBtn, isWifiOn(), Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE)
+        updateGelState(btBtn, isBtOn(), Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE)
+        updateGelState(dataBtn, isDataOn(), Color.parseColor("#30D158"), Color.WHITE, Color.WHITE)
+        updateGelState(rotBtn, !isAutoRotateOn(), Color.parseColor("#FF453A"), Color.WHITE, Color.WHITE)
+
+        val dndOn = isDndOn()
+        updateGelState(focusBtn, dndOn, Color.parseColor("#5E5CE6"), Color.WHITE, Color.WHITE)
+        focusLabel.text = if (dndOn) "Focus On" else "Focus"
+
+        updateGelState(flashBtn, flashOn, Color.parseColor("#FFD60A"), Color.BLACK, Color.WHITE)
+        brightnessUpdate?.invoke()
+        volumeUpdate?.invoke()
+        updateMediaInfo()
+    }
+
+    private fun buildHeaderAndStatus() {
+        val topBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        val addBtn = circleBtn("+", 34) { open(Settings.ACTION_SETTINGS) }
-        val title = TextView(context).apply {
-            text = "Control Center"
-            setTextColor(Color.WHITE)
-            textSize = 14f
+        val addBtn = gelIconCircle(IconType.PLUS, 34, 99f) { openIntent(Settings.ACTION_SETTINGS) }
+        val spacer = View(context).apply { layoutParams = LayoutParams(0, 1, 1f) }
+        val pwrBtn = gelIconCircle(IconType.POWER, 34, 99f) { openIntent(Settings.ACTION_DEVICE_INFO_SETTINGS) }
+        topBar.addView(addBtn); topBar.addView(spacer); topBar.addView(pwrBtn)
+        addView(topBar)
+
+        val status = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(2))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        val netText = TextView(context).apply {
+            text = "\u2582\u2584\u2586\u2588  Infinix"
+            setTextColor(Color.argb(230, 255, 255, 255))
+            textSize = 11.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            gravity = Gravity.CENTER
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
-        val pwrBtn = circleBtn("\u23FB", 34) { open(Settings.ACTION_DEVICE_INFO_SETTINGS) }
-        header.addView(addBtn)
-        header.addView(title)
-        header.addView(pwrBtn)
-        addView(header)
+        batteryText = TextView(context).apply {
+            text = "100%"
+            setTextColor(Color.argb(235, 255, 255, 255))
+            textSize = 11.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(0, 0, dp(4), 0)
+        }
+        val batIcon = IconView(context, IconType.BATTERY, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(18), dp(12))
+        }
+        status.addView(netText); status.addView(batteryText); status.addView(batIcon)
+        addView(status)
     }
 
-    private fun buildRow1() {
+    private fun buildRow1ConnectivityAndMedia() {
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        val conn = glassCard().apply {
+
+        val connCard = LinearLayout(context).apply {
             orientation = VERTICAL
+            background = LiquidGlassGelDrawable(dpF(cornerRadiusDp.toFloat()), glassTintPercent, false, 0)
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            layoutParams = LayoutParams(0, dp(164), 1f).apply { marginEnd = dp(10) }
+            layoutParams = LayoutParams(0, dp(164), 1f).apply { marginEnd = dp(8) }
         }
         val rTop = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        rTop.addView(toggleCircle("\u2708", "#FF9F0A", false) {
-            open(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-        })
-        rTop.addView(View(context).apply { layoutParams = LayoutParams(dp(10), 1) })
-        rTop.addView(toggleCircle("WiFi", "#0A84FF", true) {
-            open(Settings.ACTION_WIFI_SETTINGS)
-        })
+        airBtn = gelIconCircle(IconType.AIRPLANE, 56, 99f) { toggleAirplane() }
+        btBtn = gelIconCircle(IconType.BLUETOOTH, 56, 99f) { toggleBluetooth() }
+        rTop.addView(airBtn); rTop.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) }); rTop.addView(btBtn)
+
         val rBot = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        rBot.addView(toggleCircle("\u21C5", "#30D158", true) {
-            open(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
-        })
-        rBot.addView(View(context).apply { layoutParams = LayoutParams(dp(10), 1) })
-        rBot.addView(toggleCircle("BT", "#0A84FF", true) {
-            open(Settings.ACTION_BLUETOOTH_SETTINGS)
-        })
-        conn.addView(rTop)
-        conn.addView(rBot)
+        wifiBtn = gelIconCircle(IconType.WIFI, 56, 99f) { toggleWifi() }
+        dataBtn = gelIconCircle(IconType.DATA, 56, 99f) { toggleData() }
+        rBot.addView(wifiBtn); rBot.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) }); rBot.addView(dataBtn)
+        connCard.addView(rTop); connCard.addView(rBot)
 
-        val media = glassCard().apply {
+        val mediaWrap = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(cornerRadiusDp.toFloat()), glassTintPercent, false, 0)
+            clipToOutline = true
+            layoutParams = LayoutParams(0, dp(164), 1f).apply { marginStart = dp(8) }
+        }
+        mediaArtView = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0.45f
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        mediaWrap.addView(mediaArtView)
+
+        val mediaOverlay = LinearLayout(context).apply {
             orientation = VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            layoutParams = LayoutParams(0, dp(164), 1f).apply { marginStart = dp(10) }
+            gravity = Gravity.BOTTOM or Gravity.START
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+            background = LiquidGlassGelDrawable(dpF(cornerRadiusDp.toFloat()), glassTintPercent, false, 0)
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
-        media.addView(TextView(context).apply {
-            text = "Now Playing"
-            setTextColor(Color.argb(220, 255, 255, 255))
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        })
-        media.addView(TextView(context).apply {
-            text = "Media Audio"
-            setTextColor(Color.argb(150, 255, 255, 255))
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(16))
-        })
-        val mCtrl = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
+        val topMedia = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        mCtrl.addView(flatBtn("<<") { mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) })
-        mCtrl.addView(flatBtn("||>") { mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) })
-        mCtrl.addView(flatBtn(">>") { mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) })
-        media.addView(mCtrl)
+        topMedia.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) })
+        topMedia.addView(IconView(context, IconType.MUSIC_WAVE, Color.argb(220, 255, 255, 255)).apply {
+            layoutParams = LayoutParams(dp(20), dp(20))
+        })
 
-        row.addView(conn)
-        row.addView(media)
+        mediaTitle = TextView(context).apply {
+            text = "Now Playing"; setTextColor(Color.WHITE); textSize = 13.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        mediaArtist = TextView(context).apply {
+            text = "Tap Play"; setTextColor(Color.argb(185, 255, 255, 255)); textSize = 11.5f
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(1), 0, dp(8))
+        }
+        val mCtrls = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        val prevB = flatIconBtn(IconType.PREV) { sendMediaAction(0) }
+        val playWrap = FrameLayout(context).apply {
+            layoutParams = LayoutParams(dp(40), dp(32))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            playIconView = IconView(context, IconType.PLAY, Color.WHITE).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            addView(playIconView)
+            attachGelTap(this) { sendMediaAction(1) }
+        }
+        val nextB = flatIconBtn(IconType.NEXT) { sendMediaAction(2) }
+        mCtrls.addView(prevB); mCtrls.addView(playWrap); mCtrls.addView(nextB)
+
+        mediaOverlay.addView(topMedia); mediaOverlay.addView(mediaTitle); mediaOverlay.addView(mediaArtist); mediaOverlay.addView(mCtrls)
+        mediaWrap.addView(mediaOverlay)
+
+        row.addView(connCard); row.addView(mediaWrap)
         addView(row)
     }
 
-    private fun buildRow2() {
+    private fun buildRow2ControlsAndSliders() {
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(148))
         }
-        val sliders = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            layoutParams = LayoutParams(0, dp(176), 1f).apply { marginEnd = dp(10) }
-        }
-        sliders.addView(verticalSlider("\u2600", getBright()) { setBright(it) }.apply {
-            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(8) }
-        })
-        sliders.addView(verticalSlider("\u266A", getVol()) { setVol(it) }.apply {
-            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(8) }
-        })
 
-        val grid = LinearLayout(context).apply {
+        val leftCol = LinearLayout(context).apply {
             orientation = VERTICAL
-            layoutParams = LayoutParams(0, dp(176), 1f).apply { marginStart = dp(10) }
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(8) }
         }
-        val gTop = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER
+        val circlesRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        lateinit var flashBtn: TextView
-        flashBtn = tileBtn("Flash") {
-            flashOn = !flashOn
-            setFlash(flashOn)
-            flashBtn.background = glassBg(24f, flashOn, Color.parseColor("#FFD60A"))
-            flashBtn.setTextColor(if (flashOn) Color.BLACK else Color.WHITE)
-        }
-        gTop.addView(flashBtn)
-        gTop.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) })
-        gTop.addView(tileBtn("\u27F3") { toggleRotate() })
+        rotBtn = gelIconCircle(IconType.ROTATE_LOCK, 64, 99f) { toggleAutoRotate() }
+        val mirrorBtn = gelIconCircle(IconType.MIRROR, 64, 99f) { openIntent("android.settings.CAST_SETTINGS") }
+        circlesRow.addView(rotBtn)
+        circlesRow.addView(View(context).apply { layoutParams = LayoutParams(dp(14), 1) })
+        circlesRow.addView(mirrorBtn)
 
-        val gBot = LinearLayout(context).apply {
+        focusBtn = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), 0, dp(18), 0)
+            background = LiquidGlassGelDrawable(dpF(99f), glassTintPercent, false, 0)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(62)).apply { topMargin = dp(12) }
+        }
+        val moonIcon = IconView(context, IconType.MOON, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) }
+        }
+        focusLabel = TextView(context).apply {
+            text = "Focus"; setTextColor(Color.WHITE); textSize = 14.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        focusBtn.addView(moonIcon); focusBtn.addView(focusLabel)
+        attachGelTap(focusBtn) { toggleDnd() }
+
+        leftCol.addView(circlesRow); leftCol.addView(focusBtn)
+
+        val rightSliders = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(8) }
         }
-        gBot.addView(tileBtn("\u263E") { open(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS) })
-        gBot.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) })
-        gBot.addView(tileBtn("\u2699") { open(Settings.ACTION_SETTINGS) })
+        val bRes = createGelVerticalSlider(IconType.SUN, { getBright() }, { setBright(it) })
+        brightnessUpdate = bRes.second
+        val vRes = createGelVerticalSlider(IconType.VOLUME, { getVol() }, { setVol(it) })
+        volumeUpdate = vRes.second
 
-        grid.addView(gTop)
-        grid.addView(View(context).apply { layoutParams = LayoutParams(1, dp(12)) })
-        grid.addView(gBot)
+        rightSliders.addView(bRes.first.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) } })
+        rightSliders.addView(vRes.first.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(7) } })
 
-        row.addView(sliders)
-        row.addView(grid)
+        row.addView(leftCol); row.addView(rightSliders)
+        addView(row)
+    }
+
+    private fun buildRow3BottomCircles() {
+        val row = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68))
+        }
+        flashBtn = gelIconCircle(IconType.FLASH, 64, 99f) { toggleFlash() }
+        val timerBtn = gelIconCircle(IconType.TIMER, 64, 99f) { openClockTimer() }
+        val calcBtn = gelIconCircle(IconType.CALC, 64, 99f) { openAppByCategory(Intent.CATEGORY_APP_CALCULATOR, "calculator") }
+        val camBtn = gelIconCircle(IconType.CAMERA, 64, 99f) { openIntent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) }
+
+        val gap = { View(context).apply { layoutParams = LayoutParams(0, 1, 1f) } }
+        row.addView(flashBtn); row.addView(gap())
+        row.addView(timerBtn); row.addView(gap())
+        row.addView(calcBtn); row.addView(gap())
+        row.addView(camBtn)
         addView(row)
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun verticalSlider(icon: String, initP: Float, onChg: (Float) -> Unit): FrameLayout {
+    private fun createGelVerticalSlider(
+        iconType: IconType,
+        getter: () -> Float,
+        setter: (Float) -> Unit
+    ): Pair<FrameLayout, () -> Unit> {
         val wrap = FrameLayout(context).apply {
-            background = glassBg(cornerRadiusDp.toFloat(), false)
+            background = LiquidGlassGelDrawable(dpF(26f), glassTintPercent, false, 0)
             clipToOutline = true
+            isClickable = true
         }
-        val fill = View(context).apply { setBackgroundColor(Color.argb(230, 255, 255, 255)) }
+        val fill = View(context).apply {
+            background = LiquidGlassGelDrawable(dpF(22f), 85, true, Color.argb(235, 255, 255, 255))
+        }
         wrap.addView(fill, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM))
-        wrap.addView(TextView(context).apply {
-            text = icon
-            textSize = 18f
-            setTextColor(Color.argb(220, 40, 40, 45))
-            gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(44), Gravity.BOTTOM)
-        })
-        var prog = initP.coerceIn(0.05f, 1f)
-        wrap.post {
-            fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).apply {
-                height = (wrap.height * prog).roundToInt()
+        val iconView = IconView(context, iconType, Color.argb(210, 45, 48, 56)).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(14)
             }
         }
+        wrap.addView(iconView)
+
+        var prog = getter().coerceIn(0.06f, 1f)
+        val applyHeight = {
+            if (wrap.height > 0) {
+                fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).apply {
+                    height = (wrap.height * prog).roundToInt().coerceAtLeast(dp(12))
+                }
+            }
+        }
+        wrap.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyHeight() }
+
         wrap.setOnTouchListener { v, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.95f).scaleY(0.97f).setDuration(80).start()
                     v.parent?.requestDisallowInterceptTouchEvent(true)
-                    prog = 1f - (e.y / v.height.toFloat()).coerceIn(0f, 1f)
-                    fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).apply {
-                        height = (v.height * prog).roundToInt()
-                    }
-                    onChg(prog)
+                    prog = 1f - (e.y / v.height.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    applyHeight(); setter(prog); true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    prog = 1f - (e.y / v.height.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    applyHeight(); setter(prog); true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                     true
                 }
                 else -> false
             }
         }
-        return wrap
+        interactiveViews.add(wrap)
+        val updater: () -> Unit = {
+            prog = getter().coerceIn(0.06f, 1f)
+            applyHeight()
+        }
+        return Pair(wrap, updater)
     }
 
-    private fun glassCard() = LinearLayout(context).apply {
-        background = glassBg(cornerRadiusDp.toFloat(), false)
+    private fun gelIconCircle(type: IconType, sizeDp: Int, radiusDp: Float, onClick: () -> Unit): FrameLayout {
+        val box = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(radiusDp), glassTintPercent, false, 0)
+            layoutParams = LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+        val icSize = (sizeDp * 0.44f).roundToInt()
+        val ic = IconView(context, type, Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(icSize), dp(icSize), Gravity.CENTER)
+        }
+        box.addView(ic)
+        attachGelTap(box, onClick)
+        return box
     }
 
-    private fun glassBg(rDp: Float, active: Boolean, activeCol: Int = Color.WHITE): GradientDrawable {
-        val a = (38 + (glassTintPercent * 1.45f)).roundToInt().coerceIn(30, 195)
-        val col = if (active) activeCol else Color.argb(a, 30, 32, 42)
-        val sA = (90 + (glassTintPercent * 0.6f)).roundToInt().coerceIn(70, 170)
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(rDp)
-            setColor(col)
-            setStroke(dp(1), Color.argb(sA, 255, 255, 255))
+    private fun flatIconBtn(type: IconType, onClick: () -> Unit): FrameLayout {
+        val box = FrameLayout(context).apply {
+            layoutParams = LayoutParams(dp(38), dp(32))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+        }
+        box.addView(IconView(context, type, Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        })
+        attachGelTap(box, onClick)
+        return box
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachGelTap(view: View, onClick: () -> Unit) {
+        view.isClickable = true
+        view.isFocusable = true
+        interactiveViews.add(view)
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.90f).scaleY(0.90f).setDuration(75).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+            }
+            false
+        }
+        view.setOnClickListener { onClick() }
+    }
+
+    private fun updateGelState(view: View, active: Boolean, activeColor: Int, activeIconCol: Int, offIconCol: Int) {
+        val r = if (view === focusBtn) dpF(99f) else dpF(99f)
+        view.background = LiquidGlassGelDrawable(r, glassTintPercent, active, activeColor)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val c = view.getChildAt(i)
+                if (c is IconView) c.setIconColor(if (active) activeIconCol else offIconCol)
+                if (c is TextView) c.setTextColor(if (active) activeIconCol else offIconCol)
+            }
         }
     }
 
-    private fun toggleCircle(sym: String, hex: String, act: Boolean, click: () -> Unit) =
-        TextView(context).apply {
-            text = sym; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            background = glassBg(99f, act, Color.parseColor(hex))
-            layoutParams = LayoutParams(dp(52), dp(52))
-            setOnClickListener { click() }
-        }
-
-    private fun tileBtn(sym: String, click: () -> Unit) = TextView(context).apply {
-        text = sym; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-        background = glassBg(24f, false)
-        layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-        setOnClickListener { click() }
+    private fun isWifiOn() = try { wifi.isWifiEnabled } catch (_: Throwable) { false }
+    @Suppress("DEPRECATION")
+    private fun toggleWifi() {
+        val next = !isWifiOn()
+        val ok = try { wifi.setWifiEnabled(next) } catch (_: Throwable) { false }
+        if (!ok) openIntent("android.settings.panel.action.WIFI", Settings.ACTION_WIFI_SETTINGS)
+        postDelayed({ refreshStates() }, 250)
     }
 
-    private fun circleBtn(sym: String, sDp: Int, click: () -> Unit) = TextView(context).apply {
-        text = sym; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        background = glassBg(99f, false)
-        layoutParams = LayoutParams(dp(sDp), dp(sDp))
-        setOnClickListener { click() }
+    private fun isBtOn() = try { btMgr?.adapter?.isEnabled == true } catch (_: Throwable) { false }
+    @Suppress("DEPRECATION")
+    private fun toggleBluetooth() {
+        val adp = btMgr?.adapter
+        val ok = try {
+            if (adp == null) false else if (adp.isEnabled) adp.disable() else adp.enable()
+        } catch (_: Throwable) { false }
+        if (!ok) openIntent(Settings.ACTION_BLUETOOTH_SETTINGS)
+        postDelayed({ refreshStates() }, 300)
     }
 
-    private fun flatBtn(sym: String, click: () -> Unit) = TextView(context).apply {
-        text = sym; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(10), dp(6), dp(10), dp(6))
-        setOnClickListener { click() }
-    }
-
-    private fun setFlash(en: Boolean) {
-        try { cam.cameraIdList.firstOrNull()?.let { cam.setTorchMode(it, en) } } catch (_: Throwable) {}
-    }
-
-    private fun toggleRotate() {
+    private fun isDataOn() = try { telMgr?.isDataEnabled == true } catch (_: Throwable) { false }
+    @Suppress("DEPRECATION")
+    private fun toggleData() {
+        val next = !isDataOn()
+        var ok = false
         try {
-            val c = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
-            Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (c == 1) 0 else 1)
+            telMgr?.let { it.isDataEnabled = next; ok = true }
         } catch (_: Throwable) {}
+        if (!ok) openIntent("android.settings.panel.action.INTERNET_CONNECTIVITY", Settings.ACTION_DATA_ROAMING_SETTINGS)
+        postDelayed({ refreshStates() }, 300)
+    }
+
+    private fun isAirplaneOn() = try {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+    } catch (_: Throwable) { false }
+
+    private fun toggleAirplane() {
+        val next = !isAirplaneOn()
+        var ok = false
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+            cm.javaClass.getMethod("setAirplaneMode", Boolean::class.javaPrimitiveType).invoke(cm, next)
+            ok = true
+        } catch (_: Throwable) {}
+        if (!ok) openIntent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+        postDelayed({ refreshStates() }, 300)
+    }
+
+    private fun isDndOn() = try {
+        val f = notifMgr?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+        f != NotificationManager.INTERRUPTION_FILTER_ALL
+    } catch (_: Throwable) { false }
+
+    private fun toggleDnd() {
+        try {
+            val next = if (isDndOn()) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            notifMgr?.setInterruptionFilter(next)
+            refreshStates()
+        } catch (_: Throwable) { openIntent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS) }
+    }
+
+    private fun toggleFlash() {
+        try {
+            val id = cam.cameraIdList.firstOrNull() ?: return
+            flashOn = !flashOn
+            cam.setTorchMode(id, flashOn)
+            updateGelState(flashBtn, flashOn, Color.parseColor("#FFD60A"), Color.BLACK, Color.WHITE)
+        } catch (_: Throwable) {}
+    }
+
+    private fun isAutoRotateOn() = try {
+        Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+    } catch (_: Throwable) { false }
+
+    private fun toggleAutoRotate() {
+        try {
+            val next = if (isAutoRotateOn()) 0 else 1
+            Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, next)
+            refreshStates()
+        } catch (_: Throwable) { openIntent(Settings.ACTION_DISPLAY_SETTINGS) }
     }
 
     private fun getBright(): Float = try {
@@ -305,16 +542,341 @@ class Ios27ControlCenterView(
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, (p * m).roundToInt().coerceIn(0, m), 0)
     }
 
-    private fun mediaKey(code: Int) {
-        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    private fun activeMedia(): MediaController? = try {
+        mediaMgr?.getActiveSessions(null)?.firstOrNull()
+    } catch (_: Throwable) { null }
+
+    private fun updateMediaInfo() {
+        val c = activeMedia()
+        if (c == null) {
+            mediaTitle.text = "Now Playing"; mediaArtist.text = "No Active Media"
+            mediaArtView.setImageDrawable(null); playIconView.setType(IconType.PLAY)
+            return
+        }
+        val meta = c.metadata
+        mediaTitle.text = meta?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "Playing Media"
+        mediaArtist.text = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "Audio"
+        val bmp = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+        mediaArtView.setImageDrawable(bmp?.let { BitmapDrawable(resources, it) })
+        val isPlaying = c.playbackState?.state == PlaybackState.STATE_PLAYING
+        playIconView.setType(if (isPlaying) IconType.PAUSE else IconType.PLAY)
     }
 
-    private fun open(act: String) {
-        try { context.startActivity(Intent(act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {}
+    private fun sendMediaAction(type: Int) {
+        val c = activeMedia()
+        if (c != null) {
+            when (type) {
+                0 -> c.transportControls.skipToPrevious()
+                1 -> if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause() else c.transportControls.play()
+                2 -> c.transportControls.skipToNext()
+            }
+            postDelayed({ updateMediaInfo() }, 200)
+        } else {
+            val code = when (type) { 0 -> KeyEvent.KEYCODE_MEDIA_PREVIOUS; 1 -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; else -> KeyEvent.KEYCODE_MEDIA_NEXT }
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+    }
+
+    private fun openClockTimer() {
+        try {
+            context.startActivity(Intent(AlarmClock.ACTION_SET_TIMER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Throwable) { openAppByCategory(Intent.CATEGORY_DEFAULT, "deskclock") }
+    }
+
+    private fun openAppByCategory(cat: String, pkgKeyword: String) {
+        try {
+            val i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, cat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+            return
+        } catch (_: Throwable) {}
+        try {
+            val pm = context.packageManager
+            val match = pm.getInstalledApplications(0).firstOrNull { it.packageName.contains(pkgKeyword, true) }
+            if (match != null) {
+                pm.getLaunchIntentForPackage(match.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let {
+                    context.startActivity(it)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun openIntent(action: String, fallback: String? = null) {
+        try { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Throwable) { if (fallback != null) openIntent(fallback) }
     }
 
     private fun addSpacer(hDp: Int) = addView(View(context).apply { layoutParams = LayoutParams(1, dp(hDp)) })
     private fun dp(v: Int): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).roundToInt()
     private fun dpF(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+
+    enum class IconType { PLUS, POWER, BATTERY, AIRPLANE, BLUETOOTH, WIFI, DATA, MUSIC_WAVE, PREV, PLAY, PAUSE, NEXT, ROTATE_LOCK, MIRROR, MOON, SUN, VOLUME, FLASH, TIMER, CALC, CAMERA }
+
+    private class IconView(ctx: Context, private var type: IconType, private var col: Int) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+        fun setIconColor(c: Int) { col = c; invalidate() }
+        fun setType(t: IconType) { type = t; invalidate() }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            val s = min(w, h); val cx = w / 2f; val cy = h / 2f
+            p.color = col
+            when (type) {
+                IconType.PLUS -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.13f
+                    canvas.drawLine(cx - s * 0.28f, cy, cx + s * 0.28f, cy, p)
+                    canvas.drawLine(cx, cy - s * 0.28f, cx, cy + s * 0.28f, p)
+                }
+                IconType.POWER -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.13f
+                    val r = s * 0.30f
+                    canvas.drawArc(cx - r, cy - r, cx + r, cy + r, -55f, 290f, false, p)
+                    canvas.drawLine(cx, cy - r * 1.15f, cx, cy, p)
+                }
+                IconType.BATTERY -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = h * 0.14f
+                    canvas.drawRoundRect(1f, 1f, w - 3f, h - 1f, 3f, 3f, p)
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(3f, 3f, w - 5f, h - 3f, 2f, 2f, p)
+                }
+                IconType.WIFI -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.11f
+                    for (i in 1..3) {
+                        val r = s * (0.17f * i)
+                        canvas.drawArc(cx - r, cy + s * 0.18f - r, cx + r, cy + s * 0.18f + r, -135f, 90f, false, p)
+                    }
+                    p.style = Paint.Style.FILL
+                    canvas.drawCircle(cx, cy + s * 0.24f, s * 0.08f, p)
+                }
+                IconType.AIRPLANE -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx, cy - s * 0.36f)
+                        lineTo(cx + s * 0.09f, cy - s * 0.10f)
+                        lineTo(cx + s * 0.36f, cy + s * 0.06f)
+                        lineTo(cx + s * 0.36f, cy + s * 0.15f)
+                        lineTo(cx + s * 0.09f, cy + s * 0.08f)
+                        lineTo(cx + s * 0.08f, cy + s * 0.26f)
+                        lineTo(cx + s * 0.18f, cy + s * 0.34f)
+                        lineTo(cx + s * 0.18f, cy + s * 0.40f)
+                        lineTo(cx, cy + s * 0.34f)
+                        lineTo(cx - s * 0.18f, cy + s * 0.40f)
+                        lineTo(cx - s * 0.18f, cy + s * 0.34f)
+                        lineTo(cx - s * 0.08f, cy + s * 0.26f)
+                        lineTo(cx - s * 0.09f, cy + s * 0.08f)
+                        lineTo(cx - s * 0.36f, cy + s * 0.15f)
+                        lineTo(cx - s * 0.36f, cy + s * 0.06f)
+                        lineTo(cx - s * 0.09f, cy - s * 0.10f)
+                        close()
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.BLUETOOTH -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.10f
+                    val path = Path().apply {
+                        moveTo(cx - s * 0.18f, cy - s * 0.18f); lineTo(cx + s * 0.18f, cy + s * 0.16f)
+                        lineTo(cx, cy + s * 0.34f); lineTo(cx, cy - s * 0.34f)
+                        lineTo(cx + s * 0.18f, cy - s * 0.16f); lineTo(cx - s * 0.18f, cy + s * 0.18f)
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.DATA -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.10f
+                    canvas.drawLine(cx - s * 0.14f, cy - s * 0.26f, cx - s * 0.14f, cy + s * 0.26f, p)
+                    canvas.drawLine(cx - s * 0.26f, cy - s * 0.12f, cx - s * 0.14f, cy - s * 0.28f, p)
+                    canvas.drawLine(cx - s * 0.02f, cy - s * 0.12f, cx - s * 0.14f, cy - s * 0.28f, p)
+                    canvas.drawLine(cx + s * 0.14f, cy - s * 0.26f, cx + s * 0.14f, cy + s * 0.26f, p)
+                    canvas.drawLine(cx + s * 0.02f, cy + s * 0.12f, cx + s * 0.14f, cy + s * 0.28f, p)
+                    canvas.drawLine(cx + s * 0.26f, cy + s * 0.12f, cx + s * 0.14f, cy + s * 0.28f, p)
+                }
+                IconType.MUSIC_WAVE -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.12f
+                    canvas.drawLine(cx - s * 0.28f, cy - s * 0.10f, cx - s * 0.28f, cy + s * 0.10f, p)
+                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.28f, cx - s * 0.10f, cy + s * 0.28f, p)
+                    canvas.drawLine(cx + s * 0.10f, cy - s * 0.18f, cx + s * 0.10f, cy + s * 0.18f, p)
+                    canvas.drawLine(cx + s * 0.28f, cy - s * 0.24f, cx + s * 0.28f, cy + s * 0.24f, p)
+                }
+                IconType.PLAY -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx - s * 0.22f, cy - s * 0.30f); lineTo(cx + s * 0.30f, cy); lineTo(cx - s * 0.22f, cy + s * 0.30f); close()
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.PAUSE -> {
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(cx - s * 0.24f, cy - s * 0.28f, cx - s * 0.06f, cy + s * 0.28f, 3f, 3f, p)
+                    canvas.drawRoundRect(cx + s * 0.06f, cy - s * 0.28f, cx + s * 0.24f, cy + s * 0.28f, 3f, 3f, p)
+                }
+                IconType.PREV -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx + s * 0.04f, cy - s * 0.24f); lineTo(cx - s * 0.28f, cy); lineTo(cx + s * 0.04f, cy + s * 0.24f); close()
+                        moveTo(cx + s * 0.32f, cy - s * 0.24f); lineTo(cx + s * 0.02f, cy); lineTo(cx + s * 0.32f, cy + s * 0.24f); close()
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.NEXT -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx - s * 0.32f, cy - s * 0.24f); lineTo(cx - s * 0.02f, cy); lineTo(cx - s * 0.32f, cy + s * 0.24f); close()
+                        moveTo(cx - s * 0.04f, cy - s * 0.24f); lineTo(cx + s * 0.28f, cy); lineTo(cx - s * 0.04f, cy + s * 0.24f); close()
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.ROTATE_LOCK -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    val r = s * 0.32f
+                    canvas.drawArc(cx - r, cy - r, cx + r, cy + r, 30f, 270f, false, p)
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(cx - s * 0.14f, cy - s * 0.04f, cx + s * 0.14f, cy + s * 0.18f, 4f, 4f, p)
+                    p.style = Paint.Style.STROKE
+                    canvas.drawArc(cx - s * 0.09f, cy - s * 0.18f, cx + s * 0.09f, cy + s * 0.02f, 180f, 180f, false, p)
+                }
+                IconType.MIRROR -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    canvas.drawRoundRect(cx - s * 0.30f, cy - s * 0.26f, cx + s * 0.12f, cy + s * 0.14f, 5f, 5f, p)
+                    canvas.drawRoundRect(cx - s * 0.12f, cy - s * 0.10f, cx + s * 0.30f, cy + s * 0.28f, 5f, 5f, p)
+                }
+                IconType.MOON -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        addCircle(cx, cy, s * 0.32f, Path.Direction.CW)
+                        val cut = Path().apply { addCircle(cx + s * 0.15f, cy - s * 0.12f, s * 0.26f, Path.Direction.CW) }
+                        op(cut, Path.Op.DIFFERENCE)
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.SUN -> {
+                    p.style = Paint.Style.FILL; canvas.drawCircle(cx, cy, s * 0.18f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    for (a in 0 until 360 step 45) {
+                        val rad = Math.toRadians(a.toDouble())
+                        canvas.drawLine(
+                            cx + (cos(rad) * s * 0.26f).toFloat(), cy + (sin(rad) * s * 0.26f).toFloat(),
+                            cx + (cos(rad) * s * 0.38f).toFloat(), cy + (sin(rad) * s * 0.38f).toFloat(), p
+                        )
+                    }
+                }
+                IconType.VOLUME -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx - s * 0.30f, cy - s * 0.12f); lineTo(cx - s * 0.14f, cy - s * 0.12f)
+                        lineTo(cx + s * 0.04f, cy - s * 0.28f); lineTo(cx + s * 0.04f, cy + s * 0.28f)
+                        lineTo(cx - s * 0.14f, cy + s * 0.12f); lineTo(cx - s * 0.30f, cy + s * 0.12f); close()
+                    }
+                    canvas.drawPath(path, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    canvas.drawArc(cx + s * 0.04f, cy - s * 0.18f, cx + s * 0.22f, cy + s * 0.18f, -55f, 110f, false, p)
+                    canvas.drawArc(cx + s * 0.04f, cy - s * 0.30f, cx + s * 0.34f, cy + s * 0.30f, -55f, 110f, false, p)
+                }
+                IconType.FLASH -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    val path = Path().apply {
+                        moveTo(cx - s * 0.18f, cy - s * 0.32f); lineTo(cx + s * 0.18f, cy - s * 0.32f)
+                        lineTo(cx + s * 0.10f, cy - s * 0.10f); lineTo(cx + s * 0.10f, cy + s * 0.34f)
+                        lineTo(cx - s * 0.10f, cy + s * 0.34f); lineTo(cx - s * 0.10f, cy - s * 0.10f); close()
+                    }
+                    canvas.drawPath(path, p)
+                    canvas.drawCircle(cx, cy + s * 0.06f, s * 0.04f, p)
+                }
+                IconType.TIMER -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    canvas.drawCircle(cx, cy + s * 0.05f, s * 0.30f, p)
+                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.34f, cx + s * 0.10f, cy - s * 0.34f, p)
+                    canvas.drawLine(cx, cy + s * 0.05f, cx + s * 0.14f, cy - s * 0.10f, p)
+                }
+                IconType.CALC -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.08f
+                    canvas.drawRoundRect(cx - s * 0.26f, cy - s * 0.32f, cx + s * 0.26f, cy + s * 0.32f, 6f, 6f, p)
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(cx - s * 0.16f, cy - s * 0.22f, cx + s * 0.16f, cy - s * 0.08f, 2f, 2f, p)
+                    for (r in 0..1) for (c in 0..2) {
+                        canvas.drawCircle(cx - s * 0.13f + c * s * 0.13f, cy + s * 0.04f + r * s * 0.14f, s * 0.04f, p)
+                    }
+                }
+                IconType.CAMERA -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    canvas.drawRoundRect(cx - s * 0.32f, cy - s * 0.20f, cx + s * 0.32f, cy + s * 0.26f, 7f, 7f, p)
+                    canvas.drawCircle(cx, cy + s * 0.03f, s * 0.13f, p)
+                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.26f, cx + s * 0.10f, cy - s * 0.26f, p)
+                }
+            }
+        }
+    }
+
+    private class LiquidGlassGelDrawable(
+        private val radiusPx: Float,
+        private val tintPercent: Int,
+        private val active: Boolean,
+        private val activeColor: Int
+    ) : Drawable() {
+        private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val rect = RectF()
+
+        override fun draw(canvas: Canvas) {
+            rect.set(bounds)
+            val r = min(radiusPx, min(rect.width(), rect.height()) / 2f)
+
+            if (active) {
+                bodyPaint.shader = LinearGradient(
+                    0f, rect.top, 0f, rect.bottom,
+                    activeColor, adjustAlpha(activeColor, 200), Shader.TileMode.CLAMP
+                )
+            } else {
+                val topAlpha = (42 + tintPercent * 1.15f).roundToInt().coerceIn(32, 180)
+                val botAlpha = (62 + tintPercent * 1.25f).roundToInt().coerceIn(48, 210)
+                bodyPaint.shader = LinearGradient(
+                    0f, rect.top, 0f, rect.bottom,
+                    Color.argb(topAlpha, 45, 48, 60),
+                    Color.argb(botAlpha, 22, 24, 32),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRoundRect(rect, r, r, bodyPaint)
+
+            // Efek lengkung gel 3D (pantulan cahaya atas + pantulan bawah)
+            val inset = 2f
+            val innerRect = RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
+            sheenPaint.shader = LinearGradient(
+                0f, innerRect.top, 0f, innerRect.bottom,
+                intArrayOf(
+                    Color.argb(if (active) 105 else 68, 255, 255, 255),
+                    Color.argb(12, 255, 255, 255),
+                    Color.argb(0, 255, 255, 255),
+                    Color.argb(if (active) 55 else 38, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(innerRect, maxOf(1f, r - inset), maxOf(1f, r - inset), sheenPaint)
+
+            // Garis tepi refraksi kaca (specular rim)
+            rimPaint.strokeWidth = 2.4f
+            rimPaint.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(
+                    Color.argb(if (active) 200 else 155, 255, 255, 255),
+                    Color.argb(38, 255, 255, 255),
+                    Color.argb(if (active) 160 else 115, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            val strokeInset = 1.2f
+            canvas.drawRoundRect(
+                rect.left + strokeInset, rect.top + strokeInset,
+                rect.right - strokeInset, rect.bottom - strokeInset,
+                r, r, rimPaint
+            )
+        }
+
+        private fun adjustAlpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
+        override fun setAlpha(alpha: Int) { bodyPaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { bodyPaint.colorFilter = cf }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
 }
