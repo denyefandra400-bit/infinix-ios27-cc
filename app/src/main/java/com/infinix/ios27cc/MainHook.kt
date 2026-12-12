@@ -1,9 +1,13 @@
 package com.infinix.ios27cc
 
+import android.content.Context
+import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XSharedPreferences
@@ -24,7 +28,9 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var activeIosView: Ios27ControlCenterView? = null
     @Volatile private var activeRootView: View? = null
     @Volatile private var touchCaptured = false
+    @Volatile private var panelOpen = false
     private var hookedRootDispatch = false
+    private var dumpedRootLayers = false
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
@@ -32,11 +38,32 @@ class MainHook : IXposedHookLoadPackage {
         val prefs = XSharedPreferences(MODULE_PKG, PREFS_NAME)
         prefs.makeWorldReadable()
 
+        // Hook BlurUtils agar SystemUI tetap mempertahankan live blur saat panel terbuka
+        val blurUtils = XposedHelpers.findClassIfExists(
+            "com.android.systemui.statusbar.BlurUtils",
+            lpparam.classLoader
+        )
+        if (blurUtils != null) {
+            try {
+                XposedBridge.hookAllMethods(blurUtils, "applyBlur", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!panelOpen) return
+                        if (param.args.size >= 2 && param.args[1] is Int) {
+                            val r = param.args[1] as Int
+                            if (r < 90) param.args[1] = 95
+                        }
+                        if (param.args.size >= 3 && param.args[2] is Boolean) {
+                            param.args[2] = false
+                        }
+                    }
+                })
+            } catch (_: Throwable) {}
+        }
+
         val ctrlClass = XposedHelpers.findClassIfExists(
             "com.transsion.systemui.controlcenter.ControlCenterController",
             lpparam.classLoader
         )
-
         if (ctrlClass != null) {
             for (method in ctrlClass.declaredMethods) {
                 val n = method.name.lowercase()
@@ -58,7 +85,6 @@ class MainHook : IXposedHookLoadPackage {
             "androidx.slice.SystemClock",
             lpparam.classLoader
         )
-
         if (sysClock != null) {
             try {
                 XposedBridge.hookAllMethods(sysClock, "setListening", object : XC_MethodHook() {
@@ -70,11 +96,18 @@ class MainHook : IXposedHookLoadPackage {
                             XposedHelpers.callMethod(surfaces, "getControlCenterController")
                         } catch (_: Throwable) { null } ?: return
                         activeCtrl = ctrl
+                        panelOpen = listening
                         if (listening) {
                             tryInject(ctrl, prefs)
-                            activeIosView?.post { activeIosView?.refreshStates() }
+                            activeIosView?.post {
+                                activeIosView?.refreshStates()
+                                activeRootView?.let { applyLiveBlurWindow(it, true) }
+                            }
                         } else {
                             touchCaptured = false
+                            activeRootView?.post {
+                                activeRootView?.let { applyLiveBlurWindow(it, false) }
+                            }
                         }
                     }
                 })
@@ -126,6 +159,9 @@ class MainHook : IXposedHookLoadPackage {
             parent
         } else return
 
+        container.clipChildren = false
+        container.clipToPadding = false
+
         var iosView = container.findViewWithTag<Ios27ControlCenterView>(VIEW_TAG)
         if (iosView == null) {
             iosView = Ios27ControlCenterView(container.context, tint, radius).apply {
@@ -147,7 +183,64 @@ class MainHook : IXposedHookLoadPackage {
         val root = container.rootView
         activeRootView = root
         hookRootTouchIfNeeded(root)
-        XposedBridge.log("$TAG Siap & aktif di ${container.javaClass.name}")
+        applyLiveBlurWindow(root, panelOpen)
+    }
+
+    private fun applyLiveBlurWindow(root: View, enable: Boolean) {
+        if (!root.isAttachedToWindow) return
+        val wm = root.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val crossBlur = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { wm.isCrossWindowBlurEnabled } catch (_: Throwable) { false }
+        } else false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val lp = root.layoutParams as? WindowManager.LayoutParams
+                if (lp != null) {
+                    if (enable) {
+                        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                        lp.blurBehindRadius = 95
+                        lp.dimAmount = 0.16f
+                    } else {
+                        lp.blurBehindRadius = 0
+                    }
+                    wm.updateViewLayout(root, lp)
+                }
+            } catch (_: Throwable) {}
+        }
+
+        // Atur lapisan scrim gelap / screenshot statis di root agar latar belakang tetap live & bening
+        if (root is ViewGroup) {
+            if (!dumpedRootLayers && enable) {
+                dumpedRootLayers = true
+                val layers = (0 until root.childCount).joinToString(", ") { i ->
+                    val ch = root.getChildAt(i)
+                    "${ch.javaClass.simpleName}(vis=${ch.visibility},a=${ch.alpha})"
+                }
+                XposedBridge.log("$TAG RootLayers [crossBlur=$crossBlur]: $layers")
+            }
+
+            val ios = activeIosView
+            for (i in 0 until root.childCount) {
+                val ch = root.getChildAt(i)
+                if (ios != null && isAncestorOf(ch, ios)) continue
+                val name = ch.javaClass.name.lowercase()
+                if (name.contains("scrim")) {
+                    ch.alpha = if (enable) 0.20f else 1.0f
+                } else if (crossBlur && (ch is ImageView || name.contains("blur") || name.contains("backdrop"))) {
+                    ch.alpha = if (enable) 0.0f else 1.0f
+                }
+            }
+        }
+    }
+
+    private fun isAncestorOf(candidate: View, child: View): Boolean {
+        var cur: View? = child
+        while (cur != null) {
+            if (cur === candidate) return true
+            cur = cur.parent as? View
+        }
+        return false
     }
 
     private fun hookRootTouchIfNeeded(root: View) {

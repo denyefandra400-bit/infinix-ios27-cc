@@ -24,6 +24,7 @@ import android.telephony.TelephonyManager
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.*
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -72,6 +73,8 @@ class Ios27ControlCenterView(
         orientation = VERTICAL
         setPadding(dp(20), dp(34), dp(20), dp(24))
         gravity = Gravity.CENTER_HORIZONTAL
+        clipChildren = false
+        clipToPadding = false
         isClickable = true
 
         buildHeaderAndStatus()
@@ -128,8 +131,8 @@ class Ios27ControlCenterView(
 
     private fun buildHeaderAndStatus() {
         val topBar = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         val addBtn = gelIconCircle(IconType.PLUS, 34, 99f) { openIntent(Settings.ACTION_SETTINGS) }
@@ -139,8 +142,7 @@ class Ios27ControlCenterView(
         addView(topBar)
 
         val status = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(8), dp(4), dp(2))
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
@@ -170,19 +172,20 @@ class Ios27ControlCenterView(
 
     private fun buildRow1ConnectivityAndMedia() {
         val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL
+            orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         val cardRadius = dpF(32f)
 
         val connCard = LinearLayout(context).apply {
-            orientation = VERTICAL
+            orientation = VERTICAL; clipChildren = false; clipToPadding = false
             background = LiquidGlassGelDrawable(cardRadius, glassTintPercent, false, 0)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             layoutParams = LayoutParams(0, dp(168), 1f).apply { marginEnd = dp(8) }
         }
         val rTop = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER
+            clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
         airBtn = gelIconCircle(IconType.AIRPLANE, 58, 99f) { toggleAirplane() }
@@ -191,6 +194,7 @@ class Ios27ControlCenterView(
 
         val rBot = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER
+            clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
         wifiBtn = gelIconCircle(IconType.WIFI, 58, 99f) { toggleWifi() }
@@ -212,15 +216,15 @@ class Ios27ControlCenterView(
         val scrim = View(context).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.argb(30, 0, 0, 0), Color.argb(175, 10, 12, 18))
+                intArrayOf(Color.argb(25, 0, 0, 0), Color.argb(175, 10, 12, 18))
             )
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         mediaWrap.addView(scrim)
 
         val mediaOverlay = LinearLayout(context).apply {
-            orientation = VERTICAL
-            gravity = Gravity.BOTTOM or Gravity.START
+            orientation = VERTICAL; gravity = Gravity.BOTTOM or Gravity.START
+            clipChildren = false; clipToPadding = false
             setPadding(dp(14), dp(14), dp(14), dp(12))
             background = LiquidGlassGelDrawable(cardRadius, 0, false, 0)
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -245,7 +249,7 @@ class Ios27ControlCenterView(
             setPadding(0, dp(1), 0, dp(10))
         }
         val mCtrls = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER
+            orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
         val prevB = flatIconBtn(IconType.PREV) { sendMediaAction(0) }
@@ -270,16 +274,16 @@ class Ios27ControlCenterView(
 
     private fun buildRow2ControlsAndSliders() {
         val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL
+            orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(154))
         }
 
         val leftCol = LinearLayout(context).apply {
-            orientation = VERTICAL
+            orientation = VERTICAL; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(8) }
         }
         val circlesRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER
+            orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
         rotBtn = gelIconCircle(IconType.ROTATE_LOCK, 68, 99f) { toggleAutoRotate() }
@@ -307,7 +311,7 @@ class Ios27ControlCenterView(
         leftCol.addView(circlesRow); leftCol.addView(focusBtn)
 
         val rightSliders = LinearLayout(context).apply {
-            orientation = HORIZONTAL
+            orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(8) }
         }
         val bRes = createGelVerticalSlider(
@@ -329,6 +333,7 @@ class Ios27ControlCenterView(
     private fun buildRow3BottomCircles() {
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER
+            clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(70))
         }
         flashBtn = gelIconCircle(IconType.FLASH, 68, 99f) { toggleFlash() }
@@ -391,7 +396,11 @@ class Ios27ControlCenterView(
         wrap.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.animate().scaleX(0.95f).scaleY(0.97f).setDuration(80).start()
+                    v.pivotX = v.width / 2f; v.pivotY = v.height / 2f
+                    (v.background as? LiquidGlassGelDrawable)?.setPressedGlow(1f)
+                    v.animate().cancel()
+                    v.animate().scaleX(1.06f).scaleY(1.03f).setDuration(105)
+                        .setInterpolator(OvershootInterpolator(2.4f)).start()
                     v.parent?.requestDisallowInterceptTouchEvent(true)
                     prog = 1f - (e.y / v.height.coerceAtLeast(1).toFloat()).coerceIn(0.02f, 1f)
                     applyHeight(); setter(prog); true
@@ -401,7 +410,12 @@ class Ios27ControlCenterView(
                     applyHeight(); setter(prog); true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    (v.background as? LiquidGlassGelDrawable)?.setPressedGlow(0f)
+                    v.animate().cancel()
+                    v.animate().scaleX(0.95f).scaleY(0.97f).setDuration(60).withEndAction {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(240)
+                            .setInterpolator(OvershootInterpolator(3.4f)).start()
+                    }.start()
                     true
                 }
                 else -> false
@@ -448,8 +462,22 @@ class Ios27ControlCenterView(
         interactiveViews.add(view)
         view.setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.90f).scaleY(0.90f).setDuration(75).start()
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                MotionEvent.ACTION_DOWN -> {
+                    v.pivotX = v.width / 2f
+                    v.pivotY = v.height / 2f
+                    (v.background as? LiquidGlassGelDrawable)?.setPressedGlow(1f)
+                    v.animate().cancel()
+                    v.animate().scaleX(1.14f).scaleY(1.09f).setDuration(110)
+                        .setInterpolator(OvershootInterpolator(2.6f)).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    (v.background as? LiquidGlassGelDrawable)?.setPressedGlow(0f)
+                    v.animate().cancel()
+                    v.animate().scaleX(0.92f).scaleY(0.94f).setDuration(65).withEndAction {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                            .setInterpolator(OvershootInterpolator(3.6f)).start()
+                    }.start()
+                }
             }
             false
         }
@@ -847,6 +875,12 @@ class Ios27ControlCenterView(
         private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val rect = RectF()
+        private var pressedGlow = 0f
+
+        fun setPressedGlow(g: Float) {
+            pressedGlow = g.coerceIn(0f, 1f)
+            invalidateSelf()
+        }
 
         override fun getOutline(outline: Outline) {
             val b = bounds
@@ -864,44 +898,45 @@ class Ios27ControlCenterView(
                     activeColor, adjustAlpha(activeColor, 215), Shader.TileMode.CLAMP
                 )
                 canvas.drawRoundRect(rect, r, r, bodyPaint)
-            } else if (tintPercent > 0) {
-                // Kaca kristal bening (jauh lebih transparan agar blur wallpaper di belakang bersinar)
-                val aTop = (20 + tintPercent * 0.72f).roundToInt().coerceIn(18, 125)
-                val aBot = (36 + tintPercent * 0.85f).roundToInt().coerceIn(28, 150)
+            } else if (tintPercent > 0 || pressedGlow > 0f) {
+                val aTop = (20 + tintPercent * 0.72f + pressedGlow * 45f).roundToInt().coerceIn(18, 160)
+                val aBot = (36 + tintPercent * 0.85f + pressedGlow * 25f).roundToInt().coerceIn(28, 175)
+                val lum = (30 + pressedGlow * 120f).roundToInt().coerceIn(30, 180)
                 bodyPaint.shader = LinearGradient(
                     0f, rect.top, 0f, rect.bottom,
-                    Color.argb(aTop, 255, 255, 255).let { Color.argb(aTop, 30, 34, 46) },
+                    Color.argb(aTop, lum, lum + 4, lum + 16),
                     Color.argb(aBot, 16, 18, 26),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawRoundRect(rect, r, r, bodyPaint)
             }
 
-            // Kilau halus di tepi atas & bawah saja (tengah bening murni seperti kaca iPhone!)
             val inset = 2f
             val innerRect = RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
+            val topSheen = ((if (active) 95 else 46) + pressedGlow * 90f).roundToInt().coerceAtMost(210)
+            val botSheen = ((if (active) 40 else 24) + pressedGlow * 55f).roundToInt().coerceAtMost(140)
             sheenPaint.shader = LinearGradient(
                 0f, innerRect.top, 0f, innerRect.bottom,
                 intArrayOf(
-                    Color.argb(if (active) 95 else 46, 255, 255, 255),
+                    Color.argb(topSheen, 255, 255, 255),
+                    Color.argb((pressedGlow * 35f).roundToInt(), 255, 255, 255),
                     Color.argb(0, 255, 255, 255),
-                    Color.argb(0, 255, 255, 255),
-                    Color.argb(if (active) 40 else 24, 255, 255, 255)
+                    Color.argb(botSheen, 255, 255, 255)
                 ),
-                floatArrayOf(0f, 0.22f, 0.80f, 1f),
+                floatArrayOf(0f, 0.25f, 0.78f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawRoundRect(innerRect, maxOf(1f, r - inset), maxOf(1f, r - inset), sheenPaint)
 
-            // Garis tepi refraksi kaca tajam diagonal (kiri atas & kanan bawah berkilau)
-            rimPaint.strokeWidth = 2.6f
+            rimPaint.strokeWidth = 2.6f + pressedGlow * 1.1f
+            val hiRim = ((if (active) 220 else 190) + pressedGlow * 60f).roundToInt().coerceAtMost(255)
             rimPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
-                    Color.argb(if (active) 220 else 190, 255, 255, 255),
-                    Color.argb(26, 255, 255, 255),
-                    Color.argb(24, 255, 255, 255),
-                    Color.argb(if (active) 170 else 135, 255, 255, 255)
+                    Color.argb(hiRim, 255, 255, 255),
+                    Color.argb(28 + (pressedGlow * 60f).roundToInt(), 255, 255, 255),
+                    Color.argb(24 + (pressedGlow * 50f).roundToInt(), 255, 255, 255),
+                    Color.argb((140 + pressedGlow * 80f).roundToInt().coerceAtMost(245), 255, 255, 255)
                 ),
                 floatArrayOf(0f, 0.35f, 0.65f, 1f),
                 Shader.TileMode.CLAMP
