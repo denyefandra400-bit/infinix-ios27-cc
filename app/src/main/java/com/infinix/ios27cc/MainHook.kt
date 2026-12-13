@@ -30,7 +30,6 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var touchCaptured = false
     @Volatile private var panelOpen = false
     private var hookedRootDispatch = false
-    private var dumpedRootLayers = false
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != "com.android.systemui") return
@@ -38,7 +37,6 @@ class MainHook : IXposedHookLoadPackage {
         val prefs = XSharedPreferences(MODULE_PKG, PREFS_NAME)
         prefs.makeWorldReadable()
 
-        // Hook BlurUtils agar SystemUI tetap mempertahankan live blur saat panel terbuka
         val blurUtils = XposedHelpers.findClassIfExists(
             "com.android.systemui.statusbar.BlurUtils",
             lpparam.classLoader
@@ -48,9 +46,8 @@ class MainHook : IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(blurUtils, "applyBlur", object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!panelOpen) return
-                        if (param.args.size >= 2 && param.args[1] is Int) {
-                            val r = param.args[1] as Int
-                            if (r < 90) param.args[1] = 95
+                        if (param.args.size >= 2 && param.args[1] is Int && (param.args[1] as Int) < 90) {
+                            param.args[1] = 95
                         }
                         if (param.args.size >= 3 && param.args[2] is Boolean) {
                             param.args[2] = false
@@ -96,18 +93,19 @@ class MainHook : IXposedHookLoadPackage {
                             XposedHelpers.callMethod(surfaces, "getControlCenterController")
                         } catch (_: Throwable) { null } ?: return
                         activeCtrl = ctrl
+                        val wasOpen = panelOpen
                         panelOpen = listening
                         if (listening) {
                             tryInject(ctrl, prefs)
                             activeIosView?.post {
+                                if (!wasOpen) activeIosView?.showMainPageImmediate()
                                 activeIosView?.refreshStates()
                                 activeRootView?.let { applyLiveBlurWindow(it, true) }
                             }
                         } else {
                             touchCaptured = false
-                            activeRootView?.post {
-                                activeRootView?.let { applyLiveBlurWindow(it, false) }
-                            }
+                            activeIosView?.post { activeIosView?.showMainPageImmediate() }
+                            activeRootView?.post { activeRootView?.let { applyLiveBlurWindow(it, false) } }
                         }
                     }
                 })
@@ -200,7 +198,7 @@ class MainHook : IXposedHookLoadPackage {
                     if (enable) {
                         lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
                         lp.blurBehindRadius = 95
-                        lp.dimAmount = 0.16f
+                        lp.dimAmount = 0.12f
                     } else {
                         lp.blurBehindRadius = 0
                     }
@@ -209,24 +207,14 @@ class MainHook : IXposedHookLoadPackage {
             } catch (_: Throwable) {}
         }
 
-        // Atur lapisan scrim gelap / screenshot statis di root agar latar belakang tetap live & bening
         if (root is ViewGroup) {
-            if (!dumpedRootLayers && enable) {
-                dumpedRootLayers = true
-                val layers = (0 until root.childCount).joinToString(", ") { i ->
-                    val ch = root.getChildAt(i)
-                    "${ch.javaClass.simpleName}(vis=${ch.visibility},a=${ch.alpha})"
-                }
-                XposedBridge.log("$TAG RootLayers [crossBlur=$crossBlur]: $layers")
-            }
-
             val ios = activeIosView
             for (i in 0 until root.childCount) {
                 val ch = root.getChildAt(i)
                 if (ios != null && isAncestorOf(ch, ios)) continue
                 val name = ch.javaClass.name.lowercase()
                 if (name.contains("scrim")) {
-                    ch.alpha = if (enable) 0.20f else 1.0f
+                    ch.alpha = if (enable) 0.18f else 1.0f
                 } else if (crossBlur && (ch is ImageView || name.contains("blur") || name.contains("backdrop"))) {
                     ch.alpha = if (enable) 0.0f else 1.0f
                 }
