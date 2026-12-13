@@ -16,19 +16,19 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
+import android.nfc.NfcAdapter
 import android.os.BatteryManager
+import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.*
 import android.view.animation.OvershootInterpolator
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -42,6 +42,7 @@ class Ios27ControlCenterView(
 ) : LinearLayout(context) {
 
     private var flashOn = false
+    private var currentPage = 0
     private val interactiveViews = mutableListOf<View>()
 
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -49,52 +50,120 @@ class Ios27ControlCenterView(
     private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
     private val btMgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val telMgr = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+    private val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
     private val notifMgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     private val batMgr = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+    private val pwrMgr = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val mediaMgr = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
 
+    private lateinit var sim1Text: TextView
+    private lateinit var sim2Row: LinearLayout
+    private lateinit var sim2Text: TextView
     private lateinit var batteryText: TextView
+    private lateinit var topSilentIc: IconView
+    private lateinit var topRotIc: IconView
+    private lateinit var topHeadsetIc: IconView
+
+    private lateinit var page1: LinearLayout
+    private lateinit var page2: LinearLayout
+    private lateinit var page3: LinearLayout
+    private val navIcons = mutableListOf<IconView>()
+
+    // Page 1 widgets
     private lateinit var airBtn: View
-    private lateinit var btBtn: View
+    private lateinit var shareBtn: View
     private lateinit var wifiBtn: View
-    private lateinit var dataBtn: View
+    private lateinit var miniDataBtn: View
+    private lateinit var miniBtBtn: View
+    private lateinit var miniHotspotBtn: View
+    private lateinit var miniVpnBtn: View
     private lateinit var rotBtn: View
+    private lateinit var silentBtn: View
     private lateinit var focusBtn: LinearLayout
     private lateinit var focusLabel: TextView
     private lateinit var flashBtn: View
-    private lateinit var mediaTitle: TextView
-    private lateinit var mediaArtist: TextView
-    private lateinit var mediaArtView: ImageView
-    private lateinit var playIconView: IconView
-    private var brightnessUpdate: (() -> Unit)? = null
-    private var volumeUpdate: (() -> Unit)? = null
+    private lateinit var batSaverBtn: View
+    private lateinit var p1MediaArt: ImageView
+    private lateinit var p1MediaTitle: TextView
+    private lateinit var p1MediaArtist: TextView
+    private lateinit var p1PlayIc: IconView
+    private var p1BrightUpdate: (() -> Unit)? = null
+    private var p1VolUpdate: (() -> Unit)? = null
+
+    // Page 2 widgets
+    private lateinit var p2MediaArt: ImageView
+    private lateinit var p2MediaTitle: TextView
+    private lateinit var p2MediaArtist: TextView
+    private lateinit var p2PlayIc: IconView
+    private lateinit var p2Seek: SeekBar
+    private lateinit var p2TimeElapsed: TextView
+    private lateinit var p2TimeLeft: TextView
+    private lateinit var p2VolSeek: SeekBar
+    private lateinit var p2OutText: TextView
+    private var p2DurationMs = 0L
+
+    // Page 3 widgets
+    private lateinit var p3AirPill: LinearLayout
+    private lateinit var p3AirSub: TextView
+    private lateinit var p3WifiTile: LinearLayout
+    private lateinit var p3WifiSub: TextView
+    private lateinit var p3ShareTile: LinearLayout
+    private lateinit var p3DataTile: LinearLayout
+    private lateinit var p3DataSub: TextView
+    private lateinit var p3BtTile: LinearLayout
+    private lateinit var p3BtSub: TextView
+    private lateinit var p3HotspotPill: LinearLayout
+    private lateinit var p3VpnPill: LinearLayout
+    private lateinit var p3NfcPill: LinearLayout
+    private lateinit var p3NfcSub: TextView
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (isShown && currentPage == 1) updateMediaInfo()
+            postDelayed(this, 1000)
+        }
+    }
 
     init {
         orientation = VERTICAL
-        setPadding(dp(20), dp(34), dp(20), dp(24))
-        gravity = Gravity.CENTER_HORIZONTAL
-        clipChildren = false
-        clipToPadding = false
+        setPadding(dp(16), dp(32), dp(8), dp(22))
+        clipChildren = false; clipToPadding = false
         isClickable = true
 
         buildHeaderAndStatus()
-        addSpacer(14)
-        buildRow1ConnectivityAndMedia()
-        addSpacer(14)
-        buildRow2ControlsAndSliders()
-        addSpacer(14)
-        buildRow3BottomCircles()
+        addSpacer(12)
+
+        val bodyRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+
+        val pageStack = FrameLayout(context).apply {
+            clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        }
+        page1 = buildPage1Main()
+        page2 = buildPage2Media().apply { visibility = View.GONE }
+        page3 = buildPage3Connectivity().apply { visibility = View.GONE }
+        pageStack.addView(page1); pageStack.addView(page2); pageStack.addView(page3)
+
+        val rail = buildRightNavRail()
+        bodyRow.addView(pageStack)
+        bodyRow.addView(rail)
+        addView(bodyRow)
 
         try {
             cam.registerTorchCallback(object : CameraManager.TorchCallback() {
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                     flashOn = enabled
-                    post { updateGelState(flashBtn, enabled, Color.parseColor("#FFD60A"), Color.BLACK, Color.WHITE) }
+                    post { updateGelState(flashBtn, enabled, Color.WHITE, Color.parseColor("#FF9F0A"), Color.WHITE, true) }
                 }
             }, null)
         } catch (_: Throwable) {}
 
         refreshStates()
+        postDelayed(ticker, 1000)
     }
 
     fun isInteractiveTouch(rawX: Float, rawY: Float): Boolean {
@@ -109,29 +178,72 @@ class Ios27ControlCenterView(
         return false
     }
 
+    private fun switchPage(idx: Int) {
+        currentPage = idx.coerceIn(0, 2)
+        val pages = listOf(page1, page2, page3)
+        pages.forEachIndexed { i, p ->
+            if (i == currentPage) {
+                p.alpha = 0f; p.scaleX = 0.96f; p.scaleY = 0.96f
+                p.visibility = View.VISIBLE
+                p.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200)
+                    .setInterpolator(OvershootInterpolator(1.2f)).start()
+            } else {
+                p.visibility = View.GONE
+            }
+        }
+        navIcons.forEachIndexed { i, ic ->
+            ic.setIconColor(if (i == currentPage) Color.WHITE else Color.argb(100, 255, 255, 255))
+        }
+        refreshStates()
+    }
+
     fun refreshStates() {
-        val cap = try { batMgr?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100 } catch (_: Throwable) { 100 }
-        batteryText.text = "$cap%"
-
-        updateGelState(airBtn, isAirplaneOn(), Color.parseColor("#FF9F0A"), Color.WHITE, Color.WHITE)
-        updateGelState(wifiBtn, isWifiOn(), Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE)
-        updateGelState(btBtn, isBtOn(), Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE)
-        updateGelState(dataBtn, isDataOn(), Color.parseColor("#30D158"), Color.WHITE, Color.WHITE)
-        updateGelState(rotBtn, !isAutoRotateOn(), Color.parseColor("#FF453A"), Color.WHITE, Color.WHITE)
-
+        updateSimAndBattery()
+        val air = isAirplaneOn()
+        val wifiOn = isWifiOn()
+        val btOn = isBtOn()
+        val dataOn = isDataOn()
+        val rotLock = !isAutoRotateOn()
+        val silentOn = isSilentOn()
         val dndOn = isDndOn()
-        updateGelState(focusBtn, dndOn, Color.parseColor("#5E5CE6"), Color.WHITE, Color.WHITE)
-        focusLabel.text = if (dndOn) "Focus On" else "Focus"
+        val saverOn = isPowerSaverOn()
+        val nfcOn = isNfcOn()
 
-        updateGelState(flashBtn, flashOn, Color.parseColor("#FFD60A"), Color.BLACK, Color.WHITE)
-        brightnessUpdate?.invoke()
-        volumeUpdate?.invoke()
+        // Page 1
+        updateGelState(airBtn, air, Color.parseColor("#FF9F0A"), Color.WHITE, Color.WHITE, false)
+        updateGelState(wifiBtn, wifiOn, Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE, false)
+        updateGelState(miniDataBtn, dataOn, Color.parseColor("#30D158"), Color.WHITE, Color.WHITE, false)
+        updateGelState(miniBtBtn, btOn, Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE, false)
+        updateGelState(rotBtn, rotLock, Color.WHITE, Color.parseColor("#FF3B30"), Color.WHITE, false)
+        updateGelState(silentBtn, silentOn, Color.WHITE, Color.parseColor("#FF3B30"), Color.WHITE, false)
+        updateGelState(focusBtn, dndOn, Color.parseColor("#5E5CE6"), Color.WHITE, Color.WHITE, false)
+        focusLabel.text = if (dndOn) "Fokus Aktif" else "Fokus"
+        updateGelState(flashBtn, flashOn, Color.WHITE, Color.parseColor("#FF9F0A"), Color.WHITE, false)
+        updateGelState(batSaverBtn, saverOn, Color.WHITE, Color.parseColor("#FF9F0A"), Color.WHITE, false)
+        p1BrightUpdate?.invoke()
+        p1VolUpdate?.invoke()
+
+        // Page 3
+        updateGelState(p3AirPill, air, Color.parseColor("#FF9F0A"), Color.WHITE, Color.WHITE, false)
+        p3AirSub.text = if (air) "Aktif" else "Mati"
+        updateGelState(p3WifiTile, wifiOn, Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE, false)
+        p3WifiSub.text = if (wifiOn) "Terhubung" else "Mati"
+        updateGelState(p3DataTile, dataOn, Color.parseColor("#30D158"), Color.WHITE, Color.WHITE, false)
+        p3DataSub.text = if (dataOn) "Aktif" else "Mati"
+        updateGelState(p3BtTile, btOn, Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE, false)
+        p3BtSub.text = if (btOn) "Aktif" else "Mati"
+        updateGelState(p3NfcPill, nfcOn, Color.parseColor("#0A84FF"), Color.WHITE, Color.WHITE, false)
+        p3NfcSub.text = if (nfcOn) "Aktif" else "Mati"
+
+        topSilentIc.visibility = if (silentOn) View.VISIBLE else View.GONE
+        topRotIc.visibility = if (rotLock) View.VISIBLE else View.GONE
         updateMediaInfo()
     }
 
     private fun buildHeaderAndStatus() {
         val topBar = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(12), 0)
             clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
@@ -141,212 +253,554 @@ class Ios27ControlCenterView(
         topBar.addView(addBtn); topBar.addView(spacer); topBar.addView(pwrBtn)
         addView(topBar)
 
-        val status = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(2))
+        val statusGrid = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.TOP
+            setPadding(dp(8), dp(12), dp(14), dp(2))
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        val sigIcon = IconView(context, IconType.SIGNAL, Color.WHITE).apply {
-            layoutParams = LayoutParams(dp(16), dp(11)).apply { marginEnd = dp(5) }
-        }
-        val netText = TextView(context).apply {
-            text = "Infinix"
-            setTextColor(Color.argb(240, 255, 255, 255))
-            textSize = 12f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        val leftSims = LinearLayout(context).apply {
+            orientation = VERTICAL
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
+        val sim1Row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        sim1Row.addView(IconView(context, IconType.SIGNAL, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(16), dp(11)).apply { marginEnd = dp(6) }
+        })
+        sim1Row.addView(badgeBox("1"))
+        sim1Text = TextView(context).apply {
+            text = "Infinix"; setTextColor(Color.WHITE); textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        sim1Row.addView(sim1Text)
+
+        sim2Row = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, 0)
+        }
+        sim2Row.addView(IconView(context, IconType.SIGNAL, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(16), dp(11)).apply { marginEnd = dp(6) }
+        })
+        sim2Row.addView(badgeBox("2"))
+        sim2Text = TextView(context).apply {
+            text = "SIM 2"; setTextColor(Color.WHITE); textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        sim2Row.addView(sim2Text)
+        leftSims.addView(sim1Row); leftSims.addView(sim2Row)
+
+        val rightStat = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.END
+        }
+        val batRow = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        topSilentIc = IconView(context, IconType.SILENT_BELL, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(5) }
+        }
+        topRotIc = IconView(context, IconType.ROTATE_LOCK, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) }
+        }
         batteryText = TextView(context).apply {
-            text = "100%"
-            setTextColor(Color.argb(240, 255, 255, 255))
-            textSize = 12f
+            text = "100%"; setTextColor(Color.WHITE); textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setPadding(0, 0, dp(5), 0)
         }
-        val batIcon = IconView(context, IconType.BATTERY, Color.WHITE).apply {
-            layoutParams = LayoutParams(dp(22), dp(12))
+        val batIc = IconView(context, IconType.BATTERY, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(23), dp(12))
         }
-        status.addView(sigIcon); status.addView(netText); status.addView(batteryText); status.addView(batIcon)
-        addView(status)
+        batRow.addView(topSilentIc); batRow.addView(topRotIc); batRow.addView(batteryText); batRow.addView(batIc)
+
+        topHeadsetIc = IconView(context, IconType.HEADSET, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(14), dp(14)).apply { topMargin = dp(4) }
+        }
+        rightStat.addView(batRow); rightStat.addView(topHeadsetIc)
+
+        statusGrid.addView(leftSims); statusGrid.addView(rightStat)
+        addView(statusGrid)
     }
 
-    private fun buildRow1ConnectivityAndMedia() {
-        val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+    private fun badgeBox(num: String) = TextView(context).apply {
+        text = num; textSize = 9.5f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        background = GradientDrawable().apply {
+            cornerRadius = dpF(3f)
+            setStroke(dp(1), Color.argb(190, 255, 255, 255))
         }
-        val cardRadius = dpF(32f)
+        layoutParams = LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(5) }
+    }
 
+    private fun buildRightNavRail(): LinearLayout {
+        val rail = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.CENTER
+            setPadding(dp(6), dp(24), 0, 0)
+            layoutParams = LayoutParams(dp(22), LayoutParams.WRAP_CONTENT)
+        }
+        val types = listOf(IconType.HEART, IconType.MUSIC_NOTE, IconType.WAVE_ANTENNA)
+        types.forEachIndexed { idx, t ->
+            val wrap = FrameLayout(context).apply {
+                layoutParams = LayoutParams(dp(22), dp(34))
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+            }
+            val ic = IconView(context, t, if (idx == 0) Color.WHITE else Color.argb(100, 255, 255, 255)).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            navIcons.add(ic); wrap.addView(ic)
+            attachGelTap(wrap) { switchPage(idx) }
+            rail.addView(wrap)
+        }
+        return rail
+    }
+
+    private fun buildPage1Main(): LinearLayout {
+        val p = LinearLayout(context).apply {
+            orientation = VERTICAL; clipChildren = false; clipToPadding = false
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val cardR = dpF(30f)
+
+        // Row 1: Connectivity 2x2(+mini 2x2) + Now Playing
+        val r1 = LinearLayout(context).apply {
+            orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(164))
+        }
         val connCard = LinearLayout(context).apply {
             orientation = VERTICAL; clipChildren = false; clipToPadding = false
-            background = LiquidGlassGelDrawable(cardRadius, glassTintPercent, false, 0)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            layoutParams = LayoutParams(0, dp(168), 1f).apply { marginEnd = dp(8) }
+            background = LiquidGlassGelDrawable(cardR, glassTintPercent, false, 0)
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) }
         }
-        val rTop = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER
-            clipChildren = false; clipToPadding = false
+        attachGelTap(connCard) { switchPage(2) }
+
+        val cTop = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        airBtn = gelIconCircle(IconType.AIRPLANE, 58, 99f) { toggleAirplane() }
-        btBtn = gelIconCircle(IconType.BLUETOOTH, 58, 99f) { toggleBluetooth() }
-        rTop.addView(airBtn); rTop.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) }); rTop.addView(btBtn)
+        airBtn = gelIconCircle(IconType.AIRPLANE, 54, 99f) { toggleAirplane() }
+        shareBtn = gelIconCircle(IconType.AIRDROP, 54, 99f) { openIntent("android.settings.NEARBY_SHARING_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS) }
+        cTop.addView(airBtn); cTop.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) }); cTop.addView(shareBtn)
 
-        val rBot = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER
-            clipChildren = false; clipToPadding = false
+        val cBot = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        wifiBtn = gelIconCircle(IconType.WIFI, 58, 99f) { toggleWifi() }
-        dataBtn = gelIconCircle(IconType.DATA, 58, 99f) { toggleData() }
-        rBot.addView(wifiBtn); rBot.addView(View(context).apply { layoutParams = LayoutParams(dp(12), 1) }); rBot.addView(dataBtn)
-        connCard.addView(rTop); connCard.addView(rBot)
+        wifiBtn = gelIconCircle(IconType.WIFI, 54, 99f) { toggleWifi() }
 
-        val mediaWrap = FrameLayout(context).apply {
-            background = LiquidGlassGelDrawable(cardRadius, glassTintPercent, false, 0)
+        val miniGrid = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.CENTER
+            clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(dp(56), dp(56))
+        }
+        val mTop = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
+        miniDataBtn = gelIconCircle(IconType.SIGNAL, 25, 99f) { toggleData() }
+        miniBtBtn = gelIconCircle(IconType.BLUETOOTH, 25, 99f) { toggleBluetooth() }
+        mTop.addView(miniDataBtn); mTop.addView(View(context).apply { layoutParams = LayoutParams(dp(5), 1) }); mTop.addView(miniBtBtn)
+        val mBot = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) }
+        miniHotspotBtn = gelIconCircle(IconType.HOTSPOT, 25, 99f) { openIntent("android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS) }
+        miniVpnBtn = gelIconCircle(IconType.VPN, 25, 99f) { openIntent(Settings.ACTION_VPN_SETTINGS) }
+        mBot.addView(miniHotspotBtn); mBot.addView(View(context).apply { layoutParams = LayoutParams(dp(5), 1) }); mBot.addView(miniVpnBtn)
+        miniGrid.addView(mTop); miniGrid.addView(mBot)
+
+        cBot.addView(wifiBtn); cBot.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) }); cBot.addView(miniGrid)
+        connCard.addView(cTop); connCard.addView(cBot)
+
+        // Now Playing Card (Page 1)
+        val mediaCard = LinearLayout(context).apply {
+            orientation = VERTICAL; clipChildren = false; clipToPadding = false
+            background = LiquidGlassGelDrawable(cardR, glassTintPercent, false, 0)
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(7) }
+        }
+        attachGelTap(mediaCard) { switchPage(1) }
+
+        val mTopRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(48))
+        }
+        val thumbWrap = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(12f), 20, false, 0)
             clipToOutline = true
-            layoutParams = LayoutParams(0, dp(168), 1f).apply { marginStart = dp(8) }
+            layoutParams = LayoutParams(dp(46), dp(46))
         }
-        mediaArtView = ImageView(context).apply {
+        p1MediaArt = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
-        mediaWrap.addView(mediaArtView)
-
-        val scrim = View(context).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.argb(25, 0, 0, 0), Color.argb(175, 10, 12, 18))
-            )
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        thumbWrap.addView(p1MediaArt)
+        val headBadge = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(99f), 30, false, 0)
+            layoutParams = LayoutParams(dp(34), dp(34))
         }
-        mediaWrap.addView(scrim)
-
-        val mediaOverlay = LinearLayout(context).apply {
-            orientation = VERTICAL; gravity = Gravity.BOTTOM or Gravity.START
-            clipChildren = false; clipToPadding = false
-            setPadding(dp(14), dp(14), dp(14), dp(12))
-            background = LiquidGlassGelDrawable(cardRadius, 0, false, 0)
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        }
-        val topMedia = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        topMedia.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) })
-        topMedia.addView(IconView(context, IconType.MUSIC_WAVE, Color.argb(235, 255, 255, 255)).apply {
-            layoutParams = LayoutParams(dp(18), dp(18))
+        headBadge.addView(IconView(context, IconType.HEADSET, Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
         })
+        mTopRow.addView(thumbWrap); mTopRow.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) }); mTopRow.addView(headBadge)
 
-        mediaTitle = TextView(context).apply {
-            text = "Now Playing"; setTextColor(Color.WHITE); textSize = 13.5f
+        p1MediaTitle = TextView(context).apply {
+            text = "Now Playing"; setTextColor(Color.WHITE); textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(10), 0, 0)
         }
-        mediaArtist = TextView(context).apply {
-            text = "Tap Play"; setTextColor(Color.argb(200, 255, 255, 255)); textSize = 11.5f
+        p1MediaArtist = TextView(context).apply {
+            text = "Audio"; setTextColor(Color.argb(180, 255, 255, 255)); textSize = 12f
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(1), 0, dp(10))
+            setPadding(0, dp(1), 0, dp(8))
         }
-        val mCtrls = LinearLayout(context).apply {
+        val mBtns = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        val prevB = flatIconBtn(IconType.PREV) { sendMediaAction(0) }
-        val playWrap = FrameLayout(context).apply {
-            layoutParams = LayoutParams(dp(42), dp(32))
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            playIconView = IconView(context, IconType.PLAY, Color.WHITE).apply {
+        val prev1 = flatIconBtn(IconType.PREV) { sendMediaAction(0) }
+        val play1Wrap = FrameLayout(context).apply {
+            layoutParams = LayoutParams(dp(40), dp(30)); setPadding(dp(8), dp(3), dp(8), dp(3))
+            p1PlayIc = IconView(context, IconType.PLAY, Color.WHITE).apply {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
-            addView(playIconView)
-            attachGelTap(this) { sendMediaAction(1) }
+            addView(p1PlayIc); attachGelTap(this) { sendMediaAction(1) }
         }
-        val nextB = flatIconBtn(IconType.NEXT) { sendMediaAction(2) }
-        mCtrls.addView(prevB); mCtrls.addView(playWrap); mCtrls.addView(nextB)
+        val next1 = flatIconBtn(IconType.NEXT) { sendMediaAction(2) }
+        mBtns.addView(prev1); mBtns.addView(play1Wrap); mBtns.addView(next1)
 
-        mediaOverlay.addView(topMedia); mediaOverlay.addView(mediaTitle); mediaOverlay.addView(mediaArtist); mediaOverlay.addView(mCtrls)
-        mediaWrap.addView(mediaOverlay)
+        mediaCard.addView(mTopRow); mediaCard.addView(p1MediaTitle); mediaCard.addView(p1MediaArtist); mediaCard.addView(mBtns)
+        r1.addView(connCard); r1.addView(mediaCard)
+        p.addView(r1)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(14)) })
 
-        row.addView(connCard); row.addView(mediaWrap)
-        addView(row)
-    }
-
-    private fun buildRow2ControlsAndSliders() {
-        val row = LinearLayout(context).apply {
+        // Row 2 & 3: Rotate + Silent + Focus (left) | Brightness + Volume (right)
+        val r2 = LinearLayout(context).apply {
             orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(154))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(152))
         }
-
-        val leftCol = LinearLayout(context).apply {
+        val leftHalf = LinearLayout(context).apply {
             orientation = VERTICAL; clipChildren = false; clipToPadding = false
-            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(8) }
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) }
         }
-        val circlesRow = LinearLayout(context).apply {
+        val twoCircles = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        rotBtn = gelIconCircle(IconType.ROTATE_LOCK, 68, 99f) { toggleAutoRotate() }
-        val mirrorBtn = gelIconCircle(IconType.MIRROR, 68, 99f) { openIntent("android.settings.CAST_SETTINGS") }
-        circlesRow.addView(rotBtn)
-        circlesRow.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) })
-        circlesRow.addView(mirrorBtn)
+        rotBtn = gelIconCircle(IconType.ROTATE_LOCK, 66, 99f) { toggleAutoRotate() }
+        silentBtn = gelIconCircle(IconType.SILENT_BELL, 66, 99f) { toggleSilent() }
+        twoCircles.addView(rotBtn); twoCircles.addView(View(context).apply { layoutParams = LayoutParams(0, 1, 1f) }); twoCircles.addView(silentBtn)
 
         focusBtn = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), 0, dp(20), 0)
+            setPadding(dp(16), 0, dp(16), 0)
             background = LiquidGlassGelDrawable(dpF(99f), glassTintPercent, false, 0)
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68)).apply { topMargin = dp(14) }
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(66)).apply { topMargin = dp(14) }
         }
-        val moonIcon = IconView(context, IconType.MOON, Color.WHITE).apply {
-            layoutParams = LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(12) }
+        val moonBg = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(99f), 25, false, 0)
+            layoutParams = LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) }
         }
+        moonBg.addView(IconView(context, IconType.MOON, Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        })
         focusLabel = TextView(context).apply {
-            text = "Focus"; setTextColor(Color.WHITE); textSize = 15f
+            text = "Fokus"; setTextColor(Color.WHITE); textSize = 14.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
-        focusBtn.addView(moonIcon); focusBtn.addView(focusLabel)
+        focusBtn.addView(moonBg); focusBtn.addView(focusLabel)
         attachGelTap(focusBtn) { toggleDnd() }
-
-        leftCol.addView(circlesRow); leftCol.addView(focusBtn)
+        leftHalf.addView(twoCircles); leftHalf.addView(focusBtn)
 
         val rightSliders = LinearLayout(context).apply {
             orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
-            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(8) }
+            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(7) }
         }
-        val bRes = createGelVerticalSlider(
-            IconType.SUN, Color.parseColor("#FF9F0A"), { getBright() }, { setBright(it) }
-        )
-        brightnessUpdate = bRes.second
-        val vRes = createGelVerticalSlider(
-            IconType.VOLUME, Color.parseColor("#38BDF8"), { getVol() }, { setVol(it) }
-        )
-        volumeUpdate = vRes.second
-
+        val bRes = createGelVerticalSlider(IconType.SUN, Color.argb(235, 255, 255, 255), { getBright() }, { setBright(it) })
+        p1BrightUpdate = bRes.second
+        val vRes = createGelVerticalSlider(IconType.HEADSET, Color.parseColor("#18B8FF"), { getVol() }, { setVol(it) })
+        p1VolUpdate = vRes.second
         rightSliders.addView(bRes.first.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) } })
         rightSliders.addView(vRes.first.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(7) } })
+        r2.addView(leftHalf); r2.addView(rightSliders)
+        p.addView(r2)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(14)) })
 
-        row.addView(leftCol); row.addView(rightSliders)
-        addView(row)
+        // Row 4: 4 Circles
+        val r4 = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68))
+        }
+        flashBtn = gelIconCircle(IconType.FLASH, 66, 99f) { toggleFlash() }
+        val timerBtn = gelIconCircle(IconType.TIMER, 66, 99f) { openClockTimer() }
+        val calcBtn = gelIconCircle(IconType.CALC, 66, 99f) { openAppByCategory(Intent.CATEGORY_APP_CALCULATOR, "calculator") }
+        val camBtn = gelIconCircle(IconType.CAMERA, 66, 99f) { openIntent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) }
+        val gap = { View(context).apply { layoutParams = LayoutParams(0, 1, 1f) } }
+        r4.addView(flashBtn); r4.addView(gap()); r4.addView(timerBtn); r4.addView(gap()); r4.addView(calcBtn); r4.addView(gap()); r4.addView(camBtn)
+        p.addView(r4)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(14)) })
+
+        // Row 5: 3 Circles + 1 spacer
+        val r5 = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68))
+        }
+        val mirrorBtn = gelIconCircle(IconType.MIRROR, 66, 99f) { openIntent("android.settings.CAST_SETTINGS") }
+        val qrBtn = gelIconCircle(IconType.QR, 66, 99f) { openIntent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) }
+        batSaverBtn = gelIconCircle(IconType.BAT_SAVER, 66, 99f) { togglePowerSaver() }
+        val emptySlot = View(context).apply { layoutParams = LayoutParams(dp(66), dp(66)) }
+        r5.addView(mirrorBtn); r5.addView(gap()); r5.addView(qrBtn); r5.addView(gap()); r5.addView(batSaverBtn); r5.addView(gap()); r5.addView(emptySlot)
+        p.addView(r5)
+        return p
     }
 
-    private fun buildRow3BottomCircles() {
-        val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER
+    private fun buildPage2Media(): LinearLayout {
+        val p = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             clipChildren = false; clipToPadding = false
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(70))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT)
         }
-        flashBtn = gelIconCircle(IconType.FLASH, 68, 99f) { toggleFlash() }
-        val timerBtn = gelIconCircle(IconType.TIMER, 68, 99f) { openClockTimer() }
-        val calcBtn = gelIconCircle(IconType.CALC, 68, 99f) { openAppByCategory(Intent.CATEGORY_APP_CALCULATOR, "calculator") }
-        val camBtn = gelIconCircle(IconType.CAMERA, 68, 99f) { openIntent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA) }
+        val card = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = LiquidGlassGelDrawable(dpF(34f), glassTintPercent, false, 0)
+            setPadding(dp(22), dp(22), dp(22), dp(20))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        val artWrap = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(22f), 20, false, 0)
+            clipToOutline = true
+            layoutParams = LayoutParams(dp(215), dp(215))
+        }
+        p2MediaArt = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        artWrap.addView(p2MediaArt)
+        card.addView(artWrap)
 
-        val gap = { View(context).apply { layoutParams = LayoutParams(0, 1, 1f) } }
-        row.addView(flashBtn); row.addView(gap())
-        row.addView(timerBtn); row.addView(gap())
-        row.addView(calcBtn); row.addView(gap())
-        row.addView(camBtn)
-        addView(row)
+        p2MediaTitle = TextView(context).apply {
+            text = "Now Playing"; setTextColor(Color.WHITE); textSize = 17f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(18), 0, 0)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        p2MediaArtist = TextView(context).apply {
+            text = "Audio"; setTextColor(Color.argb(190, 255, 255, 255)); textSize = 14f
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(2), 0, dp(10))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        card.addView(p2MediaTitle); card.addView(p2MediaArtist)
+
+        p2Seek = SeekBar(context).apply {
+            max = 1000
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) {}
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    if (p2DurationMs > 0 && sb != null) {
+                        activeMedia()?.transportControls?.seekTo((sb.progress / 1000f * p2DurationMs).toLong())
+                    }
+                }
+            })
+        }
+        interactiveViews.add(p2Seek)
+        card.addView(p2Seek)
+
+        val timeRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        p2TimeElapsed = TextView(context).apply { text = "0:00"; setTextColor(Color.argb(190, 255, 255, 255)); textSize = 11.5f; layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) }
+        p2TimeLeft = TextView(context).apply { text = "-0:00"; setTextColor(Color.argb(190, 255, 255, 255)); textSize = 11.5f }
+        timeRow.addView(p2TimeElapsed); timeRow.addView(p2TimeLeft)
+        card.addView(timeRow)
+
+        val ctrlRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(14))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        val p2Prev = FrameLayout(context).apply {
+            layoutParams = LayoutParams(dp(56), dp(46)); setPadding(dp(12), dp(8), dp(12), dp(8))
+            addView(IconView(context, IconType.PREV, Color.WHITE).apply { layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT) })
+            attachGelTap(this) { sendMediaAction(0) }
+        }
+        val p2Play = FrameLayout(context).apply {
+            layoutParams = LayoutParams(dp(64), dp(52)); setPadding(dp(12), dp(6), dp(12), dp(6))
+            p2PlayIc = IconView(context, IconType.PLAY, Color.WHITE).apply { layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT) }
+            addView(p2PlayIc); attachGelTap(this) { sendMediaAction(1) }
+        }
+        val p2Next = FrameLayout(context).apply {
+            layoutParams = LayoutParams(dp(56), dp(46)); setPadding(dp(12), dp(8), dp(12), dp(8))
+            addView(IconView(context, IconType.NEXT, Color.WHITE).apply { layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT) })
+            attachGelTap(this) { sendMediaAction(2) }
+        }
+        ctrlRow.addView(p2Prev); ctrlRow.addView(p2Play); ctrlRow.addView(p2Next)
+        card.addView(ctrlRow)
+
+        val volRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        p2VolSeek = SeekBar(context).apply {
+            max = 100; progress = (getVol() * 100).roundToInt()
+            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) {
+                    if (fromUser) setVol(v / 100f)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        interactiveViews.add(p2VolSeek)
+        volRow.addView(IconView(context, IconType.VOLUME, Color.argb(180, 255, 255, 255)).apply {
+            layoutParams = LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) }
+        })
+        volRow.addView(p2VolSeek)
+        card.addView(volRow)
+
+        val outBadge = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
+            background = LiquidGlassGelDrawable(dpF(99f), 25, false, 0)
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+        }
+        outBadge.addView(IconView(context, IconType.HEADSET, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
+        })
+        p2OutText = TextView(context).apply {
+            text = "Audio Perangkat"; setTextColor(Color.WHITE); textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        outBadge.addView(p2OutText)
+        attachGelTap(outBadge) { openIntent(Settings.ACTION_SOUND_SETTINGS) }
+        card.addView(outBadge)
+
+        p.addView(card)
+
+        val castPill = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER
+            background = LiquidGlassGelDrawable(dpF(99f), glassTintPercent, false, 0)
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
+        }
+        castPill.addView(IconView(context, IconType.MIRROR, Color.WHITE).apply {
+            layoutParams = LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) }
+        })
+        castPill.addView(TextView(context).apply {
+            text = "Kontrol Speaker & TV Lain"; setTextColor(Color.WHITE); textSize = 12.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        })
+        attachGelTap(castPill) { openIntent("android.settings.CAST_SETTINGS") }
+        p.addView(castPill)
+        return p
+    }
+
+    private fun buildPage3Connectivity(): LinearLayout {
+        val p = LinearLayout(context).apply {
+            orientation = VERTICAL; clipChildren = false; clipToPadding = false
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT)
+        }
+
+        val airRes = wideConnPill(IconType.AIRPLANE, "Mode Pesawat", "Mati") { toggleAirplane() }
+        p3AirPill = airRes.first; p3AirSub = airRes.second
+        p.addView(p3AirPill)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(14)) })
+
+        val rowA = LinearLayout(context).apply {
+            orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(142))
+        }
+        val wifiRes = squareConnTile(IconType.WIFI, "Wi-Fi", "Mati") { toggleWifi() }
+        p3WifiTile = wifiRes.first; p3WifiSub = wifiRes.second
+        val shareRes = squareConnTile(IconType.AIRDROP, "Quick Share", "Siap") {
+            openIntent("android.settings.NEARBY_SHARING_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS)
+        }
+        p3ShareTile = shareRes.first
+        rowA.addView(p3WifiTile.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) } })
+        rowA.addView(p3ShareTile.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(7) } })
+        p.addView(rowA)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(14)) })
+
+        val rowB = LinearLayout(context).apply {
+            orientation = HORIZONTAL; clipChildren = false; clipToPadding = false
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(142))
+        }
+        val dataRes = squareConnTile(IconType.SIGNAL, "Data Seluler", "Mati") { toggleData() }
+        p3DataTile = dataRes.first; p3DataSub = dataRes.second
+        val btRes = squareConnTile(IconType.BLUETOOTH, "Bluetooth", "Mati") { toggleBluetooth() }
+        p3BtTile = btRes.first; p3BtSub = btRes.second
+        rowB.addView(p3DataTile.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) } })
+        rowB.addView(p3BtTile.apply { layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(7) } })
+        p.addView(rowB)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(14)) })
+
+        val hotRes = wideConnPill(IconType.HOTSPOT, "Hotspot Pribadi", "Pengaturan") {
+            openIntent("android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS)
+        }
+        p3HotspotPill = hotRes.first
+        p.addView(p3HotspotPill)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(12)) })
+
+        val vpnRes = wideConnPill(IconType.VPN, "VPN", "Pengaturan") { openIntent(Settings.ACTION_VPN_SETTINGS) }
+        p3VpnPill = vpnRes.first
+        p.addView(p3VpnPill)
+        p.addView(View(context).apply { layoutParams = LayoutParams(1, dp(12)) })
+
+        val nfcRes = wideConnPill(IconType.NFC, "NFC", "Mati") { openIntent(Settings.ACTION_NFC_SETTINGS) }
+        p3NfcPill = nfcRes.first; p3NfcSub = nfcRes.second
+        p.addView(p3NfcPill)
+
+        return p
+    }
+
+    private fun wideConnPill(icType: IconType, title: String, sub: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        val pill = LinearLayout(context).apply {
+            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = LiquidGlassGelDrawable(dpF(99f), glassTintPercent, false, 0)
+            setPadding(dp(16), dp(12), dp(18), dp(12))
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68))
+        }
+        val circle = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(99f), 25, false, 0)
+            layoutParams = LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(14) }
+        }
+        circle.addView(IconView(context, icType, Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+        })
+        val texts = LinearLayout(context).apply { orientation = VERTICAL }
+        val t1 = TextView(context).apply {
+            text = title; setTextColor(Color.WHITE); textSize = 14.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        val t2 = TextView(context).apply {
+            text = sub; setTextColor(Color.argb(185, 255, 255, 255)); textSize = 12.5f
+        }
+        texts.addView(t1); texts.addView(t2)
+        pill.addView(circle); pill.addView(texts)
+        attachGelTap(pill, onClick)
+        return Pair(pill, t2)
+    }
+
+    private fun squareConnTile(icType: IconType, title: String, sub: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        val tile = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.BOTTOM or Gravity.START
+            background = LiquidGlassGelDrawable(dpF(30f), glassTintPercent, false, 0)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        val circle = FrameLayout(context).apply {
+            background = LiquidGlassGelDrawable(dpF(99f), 25, false, 0)
+            layoutParams = LayoutParams(dp(44), dp(44))
+        }
+        circle.addView(IconView(context, icType, Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+        })
+        val spacer = View(context).apply { layoutParams = LayoutParams(1, 0, 1f) }
+        val t1 = TextView(context).apply {
+            text = title; setTextColor(Color.WHITE); textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        val t2 = TextView(context).apply {
+            text = sub; setTextColor(Color.argb(185, 255, 255, 255)); textSize = 12f
+        }
+        tile.addView(circle); tile.addView(spacer); tile.addView(t1); tile.addView(t2)
+        attachGelTap(tile, onClick)
+        return Pair(tile, t2)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -365,7 +819,7 @@ class Ios27ControlCenterView(
         val fill = View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(Color.argb(238, 250, 251, 255))
+                setColor(Color.argb(242, 252, 253, 255))
             }
         }
         wrap.addView(fill, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM))
@@ -389,6 +843,9 @@ class Ios27ControlCenterView(
                 fill.layoutParams = (fill.layoutParams as FrameLayout.LayoutParams).apply {
                     height = (wrap.height * prog).roundToInt().coerceAtLeast(dp(18))
                 }
+            }
+            if (iconType == IconType.SUN) {
+                iconView.setIconColor(if (prog > 0.25f) Color.argb(220, 45, 48, 56) else Color.WHITE)
             }
         }
         wrap.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyHeight() }
@@ -434,7 +891,7 @@ class Ios27ControlCenterView(
             background = LiquidGlassGelDrawable(dpF(radiusDp), glassTintPercent, false, 0)
             layoutParams = LayoutParams(dp(sizeDp), dp(sizeDp))
         }
-        val icSize = (sizeDp * 0.42f).roundToInt()
+        val icSize = (sizeDp * 0.44f).roundToInt()
         val ic = IconView(context, type, Color.WHITE).apply {
             layoutParams = FrameLayout.LayoutParams(dp(icSize), dp(icSize), Gravity.CENTER)
         }
@@ -445,8 +902,8 @@ class Ios27ControlCenterView(
 
     private fun flatIconBtn(type: IconType, onClick: () -> Unit): FrameLayout {
         val box = FrameLayout(context).apply {
-            layoutParams = LayoutParams(dp(38), dp(32))
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            layoutParams = LayoutParams(dp(38), dp(30))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         box.addView(IconView(context, type, Color.WHITE).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -463,11 +920,10 @@ class Ios27ControlCenterView(
         view.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.pivotX = v.width / 2f
-                    v.pivotY = v.height / 2f
+                    v.pivotX = v.width / 2f; v.pivotY = v.height / 2f
                     (v.background as? LiquidGlassGelDrawable)?.setPressedGlow(1f)
                     v.animate().cancel()
-                    v.animate().scaleX(1.14f).scaleY(1.09f).setDuration(110)
+                    v.animate().scaleX(1.13f).scaleY(1.09f).setDuration(110)
                         .setInterpolator(OvershootInterpolator(2.6f)).start()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -484,8 +940,17 @@ class Ios27ControlCenterView(
         view.setOnClickListener { onClick() }
     }
 
-    private fun updateGelState(view: View, active: Boolean, activeColor: Int, activeIconCol: Int, offIconCol: Int) {
-        view.background = LiquidGlassGelDrawable(dpF(99f), glassTintPercent, active, activeColor)
+    private fun updateGelState(view: View, active: Boolean, activeColor: Int, activeIconCol: Int, offIconCol: Int, isPill: Boolean) {
+        val r = if (view === p3WifiTile || view === p3ShareTile || view === p3DataTile || view === p3BtTile) dpF(30f) else dpF(99f)
+        if (view === p3WifiTile || view === p3ShareTile || view === p3DataTile || view === p3BtTile ||
+            view === p3AirPill || view === p3VpnPill || view === p3NfcPill || view === p3HotspotPill) {
+            val circle = (view as ViewGroup).getChildAt(0)
+            circle.background = LiquidGlassGelDrawable(dpF(99f), 25, active, activeColor)
+            val ic = (circle as? ViewGroup)?.getChildAt(0) as? IconView
+            ic?.setIconColor(if (active) activeIconCol else offIconCol)
+            return
+        }
+        view.background = LiquidGlassGelDrawable(r, glassTintPercent, active, activeColor)
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
                 val c = view.getChildAt(i)
@@ -493,6 +958,28 @@ class Ios27ControlCenterView(
                 if (c is TextView) c.setTextColor(if (active) activeIconCol else offIconCol)
             }
         }
+    }
+
+    @Suppress("MissingPermission")
+    private fun updateSimAndBattery() {
+        val cap = try { batMgr?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100 } catch (_: Throwable) { 100 }
+        batteryText.text = "$cap%"
+        try {
+            val subs = subMgr?.activeSubscriptionInfoList
+            if (!subs.isNullOrEmpty()) {
+                sim1Text.text = subs[0].carrierName?.toString()?.ifBlank { "SIM 1" } ?: "SIM 1"
+                if (subs.size > 1) {
+                    sim2Row.visibility = View.VISIBLE
+                    sim2Text.text = subs[1].carrierName?.toString()?.ifBlank { "SIM 2" } ?: "SIM 2"
+                } else {
+                    sim2Row.visibility = View.GONE
+                }
+            } else {
+                val op = telMgr?.networkOperatorName?.ifBlank { "Infinix" } ?: "Infinix"
+                sim1Text.text = op
+                sim2Row.visibility = View.GONE
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun isWifiOn() = try { wifi.isWifiEnabled } catch (_: Throwable) { false }
@@ -508,9 +995,7 @@ class Ios27ControlCenterView(
     @Suppress("DEPRECATION")
     private fun toggleBluetooth() {
         val adp = btMgr?.adapter
-        val ok = try {
-            if (adp == null) false else if (adp.isEnabled) adp.disable() else adp.enable()
-        } catch (_: Throwable) { false }
+        val ok = try { if (adp == null) false else if (adp.isEnabled) adp.disable() else adp.enable() } catch (_: Throwable) { false }
         if (!ok) openIntent(Settings.ACTION_BLUETOOTH_SETTINGS)
         postDelayed({ refreshStates() }, 300)
     }
@@ -525,10 +1010,7 @@ class Ios27ControlCenterView(
         postDelayed({ refreshStates() }, 300)
     }
 
-    private fun isAirplaneOn() = try {
-        Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
-    } catch (_: Throwable) { false }
-
+    private fun isAirplaneOn() = try { Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1 } catch (_: Throwable) { false }
     private fun toggleAirplane() {
         val next = !isAirplaneOn()
         var ok = false
@@ -541,11 +1023,17 @@ class Ios27ControlCenterView(
         postDelayed({ refreshStates() }, 300)
     }
 
-    private fun isDndOn() = try {
-        val f = notifMgr?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
-        f != NotificationManager.INTERRUPTION_FILTER_ALL
-    } catch (_: Throwable) { false }
+    private fun isSilentOn() = try { audio.ringerMode != AudioManager.RINGER_MODE_NORMAL } catch (_: Throwable) { false }
+    private fun toggleSilent() {
+        try {
+            audio.ringerMode = if (isSilentOn()) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE
+            refreshStates()
+        } catch (_: Throwable) { openIntent(Settings.ACTION_SOUND_SETTINGS) }
+    }
 
+    private fun isDndOn() = try {
+        (notifMgr?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL) != NotificationManager.INTERRUPTION_FILTER_ALL
+    } catch (_: Throwable) { false }
     private fun toggleDnd() {
         try {
             val next = if (isDndOn()) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY
@@ -559,21 +1047,32 @@ class Ios27ControlCenterView(
             val id = cam.cameraIdList.firstOrNull() ?: return
             flashOn = !flashOn
             cam.setTorchMode(id, flashOn)
-            updateGelState(flashBtn, flashOn, Color.parseColor("#FFD60A"), Color.BLACK, Color.WHITE)
+            updateGelState(flashBtn, flashOn, Color.WHITE, Color.parseColor("#FF9F0A"), Color.WHITE, false)
         } catch (_: Throwable) {}
     }
 
-    private fun isAutoRotateOn() = try {
-        Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
-    } catch (_: Throwable) { false }
-
+    private fun isAutoRotateOn() = try { Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1 } catch (_: Throwable) { false }
     private fun toggleAutoRotate() {
         try {
-            val next = if (isAutoRotateOn()) 0 else 1
-            Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, next)
+            Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (isAutoRotateOn()) 0 else 1)
             refreshStates()
         } catch (_: Throwable) { openIntent(Settings.ACTION_DISPLAY_SETTINGS) }
     }
+
+    private fun isPowerSaverOn() = try { pwrMgr?.isPowerSaveMode == true } catch (_: Throwable) { false }
+    private fun togglePowerSaver() {
+        var ok = false
+        try {
+            pwrMgr?.let {
+                it.javaClass.getMethod("setPowerSaveModeEnabled", Boolean::class.javaPrimitiveType).invoke(it, !isPowerSaverOn())
+                ok = true
+            }
+        } catch (_: Throwable) {}
+        if (!ok) openIntent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+        postDelayed({ refreshStates() }, 250)
+    }
+
+    private fun isNfcOn() = try { NfcAdapter.getDefaultAdapter(context)?.isEnabled == true } catch (_: Throwable) { false }
 
     private fun getBright(): Float {
         try {
@@ -602,24 +1101,41 @@ class Ios27ControlCenterView(
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, (p * m).roundToInt().coerceIn(0, m), 0)
     }
 
-    private fun activeMedia(): MediaController? = try {
-        mediaMgr?.getActiveSessions(null)?.firstOrNull()
-    } catch (_: Throwable) { null }
+    private fun activeMedia(): MediaController? = try { mediaMgr?.getActiveSessions(null)?.firstOrNull() } catch (_: Throwable) { null }
 
     private fun updateMediaInfo() {
         val c = activeMedia()
         if (c == null) {
-            mediaTitle.text = "Now Playing"; mediaArtist.text = "No Active Media"
-            mediaArtView.setImageDrawable(null); playIconView.setType(IconType.PLAY)
+            p1MediaTitle.text = "Now Playing"; p1MediaArtist.text = "Audio"; p1MediaArt.setImageDrawable(null); p1PlayIc.setType(IconType.PLAY)
+            p2MediaTitle.text = "Now Playing"; p2MediaArtist.text = "Tidak Ada Media"; p2MediaArt.setImageDrawable(null); p2PlayIc.setType(IconType.PLAY)
+            p2DurationMs = 0L; p2Seek.progress = 0; p2TimeElapsed.text = "0:00"; p2TimeLeft.text = "-0:00"
             return
         }
         val meta = c.metadata
-        mediaTitle.text = meta?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "Playing Media"
-        mediaArtist.text = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "Audio"
+        val t = meta?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "Playing Media"
+        val a = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "Audio"
         val bmp = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        mediaArtView.setImageDrawable(bmp?.let { BitmapDrawable(resources, it) })
-        val isPlaying = c.playbackState?.state == PlaybackState.STATE_PLAYING
-        playIconView.setType(if (isPlaying) IconType.PAUSE else IconType.PLAY)
+        val artDrw = bmp?.let { BitmapDrawable(resources, it) }
+        val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
+
+        p1MediaTitle.text = t; p1MediaArtist.text = a; p1MediaArt.setImageDrawable(artDrw)
+        p1PlayIc.setType(if (playing) IconType.PAUSE else IconType.PLAY)
+        p2MediaTitle.text = t; p2MediaArtist.text = a; p2MediaArt.setImageDrawable(artDrw)
+        p2PlayIc.setType(if (playing) IconType.PAUSE else IconType.PLAY)
+
+        p2DurationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val pos = c.playbackState?.position ?: 0L
+        if (p2DurationMs > 0) {
+            p2Seek.progress = ((pos.toFloat() / p2DurationMs.toFloat()) * 1000f).roundToInt().coerceIn(0, 1000)
+            p2TimeElapsed.text = fmtTime(pos)
+            p2TimeLeft.text = "-${fmtTime((p2DurationMs - pos).coerceAtLeast(0L))}"
+        }
+        p2VolSeek.progress = (getVol() * 100).roundToInt()
+    }
+
+    private fun fmtTime(ms: Long): String {
+        val sec = (ms / 1000).coerceAtLeast(0)
+        return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
     }
 
     private fun sendMediaAction(type: Int) {
@@ -639,24 +1155,16 @@ class Ios27ControlCenterView(
     }
 
     private fun openClockTimer() {
-        try {
-            context.startActivity(Intent(AlarmClock.ACTION_SET_TIMER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Throwable) { openAppByCategory(Intent.CATEGORY_DEFAULT, "deskclock") }
+        try { context.startActivity(Intent(AlarmClock.ACTION_SET_TIMER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (_: Throwable) { openAppByCategory(Intent.CATEGORY_DEFAULT, "deskclock") }
     }
 
     private fun openAppByCategory(cat: String, pkgKeyword: String) {
-        try {
-            context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, cat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        } catch (_: Throwable) {}
+        try { context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, cat).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Throwable) {}
         try {
             val pm = context.packageManager
             val match = pm.getInstalledApplications(0).firstOrNull { it.packageName.contains(pkgKeyword, true) }
-            if (match != null) {
-                pm.getLaunchIntentForPackage(match.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let {
-                    context.startActivity(it)
-                }
-            }
+            match?.let { pm.getLaunchIntentForPackage(it.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { i -> context.startActivity(i) } }
         } catch (_: Throwable) {}
     }
 
@@ -669,7 +1177,13 @@ class Ios27ControlCenterView(
     private fun dp(v: Int): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).roundToInt()
     private fun dpF(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 
-    enum class IconType { PLUS, POWER, SIGNAL, BATTERY, AIRPLANE, BLUETOOTH, WIFI, DATA, MUSIC_WAVE, PREV, PLAY, PAUSE, NEXT, ROTATE_LOCK, MIRROR, MOON, SUN, VOLUME, FLASH, TIMER, CALC, CAMERA }
+    enum class IconType {
+        PLUS, POWER, SIGNAL, BATTERY, HEADSET, HEART, MUSIC_NOTE, WAVE_ANTENNA,
+        AIRPLANE, AIRDROP, WIFI, BLUETOOTH, HOTSPOT, VPN, NFC,
+        SILENT_BELL, ROTATE_LOCK, MOON, SUN, VOLUME,
+        FLASH, TIMER, CALC, CAMERA, MIRROR, QR, BAT_SAVER,
+        PREV, PLAY, PAUSE, NEXT
+    }
 
     private class IconView(ctx: Context, private var type: IconType, private var col: Int) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
@@ -696,7 +1210,7 @@ class Ios27ControlCenterView(
                     p.style = Paint.Style.FILL
                     val bw = w * 0.17f; val gap = w * 0.08f
                     for (i in 0..3) {
-                        val bh = h * (0.30f + i * 0.22f)
+                        val bh = h * (0.28f + i * 0.22f)
                         val x = i * (bw + gap)
                         canvas.drawRoundRect(x, h - bh, x + bw, h, bw / 2f, bw / 2f, p)
                     }
@@ -708,14 +1222,39 @@ class Ios27ControlCenterView(
                     canvas.drawRoundRect(3.5f, 3.8f, w - 7f, h - 3.8f, h * 0.18f, h * 0.18f, p)
                     canvas.drawRoundRect(w - 3f, h * 0.32f, w - 0.5f, h * 0.68f, 2f, 2f, p)
                 }
-                IconType.WIFI -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.105f
-                    for (i in 1..3) {
-                        val r = s * (0.165f * i)
-                        canvas.drawArc(cx - r, cy + s * 0.18f - r, cx + r, cy + s * 0.18f + r, -135f, 90f, false, p)
-                    }
+                IconType.HEADSET -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.10f
+                    canvas.drawArc(cx - s * 0.30f, cy - s * 0.30f, cx + s * 0.30f, cy + s * 0.24f, 180f, 180f, false, p)
                     p.style = Paint.Style.FILL
-                    canvas.drawCircle(cx, cy + s * 0.24f, s * 0.075f, p)
+                    canvas.drawRoundRect(cx - s * 0.36f, cy - s * 0.04f, cx - s * 0.18f, cy + s * 0.28f, 5f, 5f, p)
+                    canvas.drawRoundRect(cx + s * 0.18f, cy - s * 0.04f, cx + s * 0.36f, cy + s * 0.28f, 5f, 5f, p)
+                }
+                IconType.HEART -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx, cy + s * 0.34f)
+                        cubicTo(cx - s * 0.48f, cy + s * 0.04f, cx - s * 0.38f, cy - s * 0.36f, cx, cy - s * 0.12f)
+                        cubicTo(cx + s * 0.38f, cy - s * 0.36f, cx + s * 0.48f, cy + s * 0.04f, cx, cy + s * 0.34f)
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.MUSIC_NOTE -> {
+                    p.style = Paint.Style.FILL
+                    canvas.drawCircle(cx - s * 0.14f, cy + s * 0.22f, s * 0.11f, p)
+                    canvas.drawCircle(cx + s * 0.18f, cy + s * 0.16f, s * 0.11f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    canvas.drawLine(cx - s * 0.05f, cy + s * 0.22f, cx - s * 0.05f, cy - s * 0.24f, p)
+                    canvas.drawLine(cx + s * 0.27f, cy + s * 0.16f, cx + s * 0.27f, cy - s * 0.30f, p)
+                    canvas.drawLine(cx - s * 0.05f, cy - s * 0.24f, cx + s * 0.27f, cy - s * 0.30f, p)
+                }
+                IconType.WAVE_ANTENNA -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    canvas.drawArc(cx - s * 0.22f, cy - s * 0.22f, cx + s * 0.22f, cy + s * 0.22f, -45f, 90f, false, p)
+                    canvas.drawArc(cx - s * 0.22f, cy - s * 0.22f, cx + s * 0.22f, cy + s * 0.22f, 135f, 90f, false, p)
+                    p.style = Paint.Style.FILL
+                    canvas.drawCircle(cx, cy - s * 0.04f, s * 0.07f, p)
+                    p.style = Paint.Style.STROKE
+                    canvas.drawLine(cx, cy, cx, cy + s * 0.32f, p)
                 }
                 IconType.AIRPLANE -> {
                     p.style = Paint.Style.FILL
@@ -731,6 +1270,23 @@ class Ios27ControlCenterView(
                     }
                     canvas.drawPath(path, p)
                 }
+                IconType.AIRDROP -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    for (i in 1..3) {
+                        val r = s * (0.11f * i)
+                        canvas.drawArc(cx - r, cy - r, cx + r, cy + r, 130f, 280f, false, p)
+                    }
+                    p.style = Paint.Style.FILL
+                    canvas.drawCircle(cx, cy, s * 0.06f, p)
+                }
+                IconType.WIFI -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.105f
+                    for (i in 1..3) {
+                        val r = s * (0.165f * i)
+                        canvas.drawArc(cx - r, cy + s * 0.18f - r, cx + r, cy + s * 0.18f + r, -135f, 90f, false, p)
+                    }
+                    p.style = Paint.Style.FILL; canvas.drawCircle(cx, cy + s * 0.24f, s * 0.075f, p)
+                }
                 IconType.BLUETOOTH -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.095f
                     val path = Path().apply {
@@ -740,49 +1296,32 @@ class Ios27ControlCenterView(
                     }
                     canvas.drawPath(path, p)
                 }
-                IconType.DATA -> {
+                IconType.HOTSPOT -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
+                    canvas.drawCircle(cx - s * 0.12f, cy, s * 0.14f, p)
+                    canvas.drawCircle(cx + s * 0.12f, cy, s * 0.14f, p)
+                }
+                IconType.VPN -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    canvas.drawCircle(cx, cy, s * 0.30f, p)
+                    canvas.drawOval(cx - s * 0.14f, cy - s * 0.30f, cx + s * 0.14f, cy + s * 0.30f, p)
+                    canvas.drawLine(cx - s * 0.30f, cy, cx + s * 0.30f, cy, p)
+                }
+                IconType.NFC -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.095f
-                    canvas.drawLine(cx - s * 0.13f, cy - s * 0.25f, cx - s * 0.13f, cy + s * 0.25f, p)
-                    canvas.drawLine(cx - s * 0.24f, cy - s * 0.12f, cx - s * 0.13f, cy - s * 0.27f, p)
-                    canvas.drawLine(cx - s * 0.02f, cy - s * 0.12f, cx - s * 0.13f, cy - s * 0.27f, p)
-                    canvas.drawLine(cx + s * 0.13f, cy - s * 0.25f, cx + s * 0.13f, cy + s * 0.25f, p)
-                    canvas.drawLine(cx + s * 0.02f, cy + s * 0.12f, cx + s * 0.13f, cy + s * 0.27f, p)
-                    canvas.drawLine(cx + s * 0.24f, cy + s * 0.12f, cx + s * 0.13f, cy + s * 0.27f, p)
-                }
-                IconType.MUSIC_WAVE -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.12f
-                    canvas.drawLine(cx - s * 0.28f, cy - s * 0.10f, cx - s * 0.28f, cy + s * 0.10f, p)
-                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.28f, cx - s * 0.10f, cy + s * 0.28f, p)
-                    canvas.drawLine(cx + s * 0.10f, cy - s * 0.18f, cx + s * 0.10f, cy + s * 0.18f, p)
-                    canvas.drawLine(cx + s * 0.28f, cy - s * 0.24f, cx + s * 0.28f, cy + s * 0.24f, p)
-                }
-                IconType.PLAY -> {
-                    p.style = Paint.Style.FILL
                     val path = Path().apply {
-                        moveTo(cx - s * 0.22f, cy - s * 0.30f); lineTo(cx + s * 0.30f, cy); lineTo(cx - s * 0.22f, cy + s * 0.30f); close()
+                        moveTo(cx - s * 0.16f, cy + s * 0.24f); lineTo(cx - s * 0.16f, cy - s * 0.24f)
+                        lineTo(cx + s * 0.16f, cy + s * 0.24f); lineTo(cx + s * 0.16f, cy - s * 0.24f)
                     }
                     canvas.drawPath(path, p)
                 }
-                IconType.PAUSE -> {
-                    p.style = Paint.Style.FILL
-                    canvas.drawRoundRect(cx - s * 0.24f, cy - s * 0.28f, cx - s * 0.06f, cy + s * 0.28f, 3f, 3f, p)
-                    canvas.drawRoundRect(cx + s * 0.06f, cy - s * 0.28f, cx + s * 0.24f, cy + s * 0.28f, 3f, 3f, p)
-                }
-                IconType.PREV -> {
-                    p.style = Paint.Style.FILL
-                    val path = Path().apply {
-                        moveTo(cx + s * 0.04f, cy - s * 0.24f); lineTo(cx - s * 0.28f, cy); lineTo(cx + s * 0.04f, cy + s * 0.24f); close()
-                        moveTo(cx + s * 0.32f, cy - s * 0.24f); lineTo(cx + s * 0.02f, cy); lineTo(cx + s * 0.32f, cy + s * 0.24f); close()
-                    }
-                    canvas.drawPath(path, p)
-                }
-                IconType.NEXT -> {
-                    p.style = Paint.Style.FILL
-                    val path = Path().apply {
-                        moveTo(cx - s * 0.32f, cy - s * 0.24f); lineTo(cx - s * 0.02f, cy); lineTo(cx - s * 0.32f, cy + s * 0.24f); close()
-                        moveTo(cx - s * 0.04f, cy - s * 0.24f); lineTo(cx + s * 0.28f, cy); lineTo(cx - s * 0.04f, cy + s * 0.24f); close()
-                    }
-                    canvas.drawPath(path, p)
+                IconType.SILENT_BELL -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    canvas.drawArc(cx - s * 0.22f, cy - s * 0.26f, cx + s * 0.22f, cy + s * 0.14f, 180f, 180f, false, p)
+                    canvas.drawLine(cx - s * 0.22f, cy - s * 0.06f, cx - s * 0.28f, cy + s * 0.18f, p)
+                    canvas.drawLine(cx + s * 0.22f, cy - s * 0.06f, cx + s * 0.28f, cy + s * 0.18f, p)
+                    canvas.drawLine(cx - s * 0.28f, cy + s * 0.18f, cx + s * 0.28f, cy + s * 0.18f, p)
+                    canvas.drawLine(cx - s * 0.30f, cy - s * 0.26f, cx + s * 0.30f, cy + s * 0.30f, p)
                 }
                 IconType.ROTATE_LOCK -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
@@ -792,11 +1331,6 @@ class Ios27ControlCenterView(
                     canvas.drawRoundRect(cx - s * 0.14f, cy - s * 0.04f, cx + s * 0.14f, cy + s * 0.18f, 4f, 4f, p)
                     p.style = Paint.Style.STROKE
                     canvas.drawArc(cx - s * 0.09f, cy - s * 0.18f, cx + s * 0.09f, cy + s * 0.02f, 180f, 180f, false, p)
-                }
-                IconType.MIRROR -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
-                    canvas.drawRoundRect(cx - s * 0.28f, cy - s * 0.25f, cx + s * 0.12f, cy + s * 0.13f, 5f, 5f, p)
-                    canvas.drawRoundRect(cx - s * 0.12f, cy - s * 0.09f, cx + s * 0.28f, cy + s * 0.27f, 5f, 5f, p)
                 }
                 IconType.MOON -> {
                     p.style = Paint.Style.FILL
@@ -827,18 +1361,16 @@ class Ios27ControlCenterView(
                     }
                     canvas.drawPath(path, p)
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.09f
-                    canvas.drawArc(cx + s * 0.04f, cy - s * 0.18f, cx + s * 0.22f, cy + s * 0.18f, -55f, 110f, false, p)
-                    canvas.drawArc(cx + s * 0.04f, cy - s * 0.30f, cx + s * 0.34f, cy + s * 0.30f, -55f, 110f, false, p)
+                    canvas.drawArc(cx + s * 0.04f, cy - s * 0.24f, cx + s * 0.28f, cy + s * 0.24f, -55f, 110f, false, p)
                 }
                 IconType.FLASH -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    p.style = Paint.Style.FILL
                     val path = Path().apply {
-                        moveTo(cx - s * 0.18f, cy - s * 0.32f); lineTo(cx + s * 0.18f, cy - s * 0.32f)
-                        lineTo(cx + s * 0.10f, cy - s * 0.10f); lineTo(cx + s * 0.10f, cy + s * 0.34f)
-                        lineTo(cx - s * 0.10f, cy + s * 0.34f); lineTo(cx - s * 0.10f, cy - s * 0.10f); close()
+                        moveTo(cx - s * 0.16f, cy - s * 0.32f); lineTo(cx + s * 0.16f, cy - s * 0.32f)
+                        lineTo(cx + s * 0.09f, cy - s * 0.10f); lineTo(cx + s * 0.09f, cy + s * 0.34f)
+                        lineTo(cx - s * 0.09f, cy + s * 0.34f); lineTo(cx - s * 0.09f, cy - s * 0.10f); close()
                     }
                     canvas.drawPath(path, p)
-                    canvas.drawCircle(cx, cy + s * 0.06f, s * 0.04f, p)
                 }
                 IconType.TIMER -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
@@ -847,19 +1379,69 @@ class Ios27ControlCenterView(
                     canvas.drawLine(cx, cy + s * 0.05f, cx + s * 0.14f, cy - s * 0.09f, p)
                 }
                 IconType.CALC -> {
-                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.08f
-                    canvas.drawRoundRect(cx - s * 0.25f, cy - s * 0.31f, cx + s * 0.25f, cy + s * 0.31f, 6f, 6f, p)
                     p.style = Paint.Style.FILL
-                    canvas.drawRoundRect(cx - s * 0.15f, cy - s * 0.21f, cx + s * 0.15f, cy - s * 0.07f, 2f, 2f, p)
-                    for (r in 0..1) for (c in 0..2) {
-                        canvas.drawCircle(cx - s * 0.12f + c * s * 0.12f, cy + s * 0.04f + r * s * 0.13f, s * 0.038f, p)
-                    }
+                    canvas.drawRoundRect(cx - s * 0.24f, cy - s * 0.32f, cx + s * 0.24f, cy + s * 0.32f, 8f, 8f, p)
+                    p.color = Color.argb(180, 20, 22, 30)
+                    canvas.drawRoundRect(cx - s * 0.15f, cy - s * 0.22f, cx + s * 0.15f, cy - s * 0.08f, 3f, 3f, p)
+                    for (r in 0..1) for (c in 0..2) canvas.drawCircle(cx - s * 0.11f + c * s * 0.11f, cy + s * 0.04f + r * s * 0.13f, s * 0.038f, p)
                 }
                 IconType.CAMERA -> {
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(cx - s * 0.32f, cy - s * 0.18f, cx + s * 0.32f, cy + s * 0.25f, 9f, 9f, p)
+                    canvas.drawRoundRect(cx - s * 0.12f, cy - s * 0.26f, cx + s * 0.12f, cy - s * 0.15f, 4f, 4f, p)
+                    p.color = Color.argb(190, 20, 22, 30)
+                    canvas.drawCircle(cx, cy + s * 0.035f, s * 0.13f, p)
+                }
+                IconType.MIRROR -> {
                     p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
-                    canvas.drawRoundRect(cx - s * 0.31f, cy - s * 0.20f, cx + s * 0.31f, cy + s * 0.25f, 7f, 7f, p)
-                    canvas.drawCircle(cx, cy + s * 0.025f, s * 0.13f, p)
-                    canvas.drawLine(cx - s * 0.10f, cy - s * 0.25f, cx + s * 0.10f, cy - s * 0.25f, p)
+                    canvas.drawRoundRect(cx - s * 0.28f, cy - s * 0.25f, cx + s * 0.12f, cy + s * 0.13f, 5f, 5f, p)
+                    canvas.drawRoundRect(cx - s * 0.12f, cy - s * 0.09f, cx + s * 0.28f, cy + s * 0.27f, 5f, 5f, p)
+                }
+                IconType.QR -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = s * 0.085f
+                    canvas.drawRoundRect(cx - s * 0.28f, cy - s * 0.28f, cx - s * 0.06f, cy - s * 0.06f, 3f, 3f, p)
+                    canvas.drawRoundRect(cx + s * 0.06f, cy - s * 0.28f, cx + s * 0.28f, cy - s * 0.06f, 3f, 3f, p)
+                    canvas.drawRoundRect(cx - s * 0.28f, cy + s * 0.06f, cx - s * 0.06f, cy + s * 0.28f, 3f, 3f, p)
+                    p.style = Paint.Style.FILL
+                    canvas.drawRect(cx + s * 0.08f, cy + s * 0.08f, cx + s * 0.26f, cy + s * 0.26f, p)
+                }
+                IconType.BAT_SAVER -> {
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(cx - s * 0.22f, cy - s * 0.22f, cx + s * 0.22f, cy + s * 0.30f, 8f, 8f, p)
+                    canvas.drawRoundRect(cx - s * 0.09f, cy - s * 0.30f, cx + s * 0.09f, cy - s * 0.20f, 3f, 3f, p)
+                    p.color = Color.argb(200, 20, 22, 30)
+                    val bolt = Path().apply {
+                        moveTo(cx + s * 0.03f, cy - s * 0.12f); lineTo(cx - s * 0.09f, cy + s * 0.04f)
+                        lineTo(cx, cy + s * 0.04f); lineTo(cx - s * 0.03f, cy + s * 0.20f)
+                        lineTo(cx + s * 0.09f, cy + s * 0.01f); lineTo(cx, cy + s * 0.01f); close()
+                    }
+                    canvas.drawPath(bolt, p)
+                }
+                IconType.PLAY -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply { moveTo(cx - s * 0.22f, cy - s * 0.30f); lineTo(cx + s * 0.30f, cy); lineTo(cx - s * 0.22f, cy + s * 0.30f); close() }
+                    canvas.drawPath(path, p)
+                }
+                IconType.PAUSE -> {
+                    p.style = Paint.Style.FILL
+                    canvas.drawRoundRect(cx - s * 0.24f, cy - s * 0.28f, cx - s * 0.06f, cy + s * 0.28f, 4f, 4f, p)
+                    canvas.drawRoundRect(cx + s * 0.06f, cy - s * 0.28f, cx + s * 0.24f, cy + s * 0.28f, 4f, 4f, p)
+                }
+                IconType.PREV -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx + s * 0.04f, cy - s * 0.24f); lineTo(cx - s * 0.28f, cy); lineTo(cx + s * 0.04f, cy + s * 0.24f); close()
+                        moveTo(cx + s * 0.32f, cy - s * 0.24f); lineTo(cx + s * 0.02f, cy); lineTo(cx + s * 0.32f, cy + s * 0.24f); close()
+                    }
+                    canvas.drawPath(path, p)
+                }
+                IconType.NEXT -> {
+                    p.style = Paint.Style.FILL
+                    val path = Path().apply {
+                        moveTo(cx - s * 0.32f, cy - s * 0.24f); lineTo(cx - s * 0.02f, cy); lineTo(cx - s * 0.32f, cy + s * 0.24f); close()
+                        moveTo(cx - s * 0.04f, cy - s * 0.24f); lineTo(cx + s * 0.28f, cy); lineTo(cx - s * 0.04f, cy + s * 0.24f); close()
+                    }
+                    canvas.drawPath(path, p)
                 }
             }
         }
@@ -895,17 +1477,18 @@ class Ios27ControlCenterView(
             if (active) {
                 bodyPaint.shader = LinearGradient(
                     0f, rect.top, 0f, rect.bottom,
-                    activeColor, adjustAlpha(activeColor, 215), Shader.TileMode.CLAMP
+                    activeColor, adjustAlpha(activeColor, 225), Shader.TileMode.CLAMP
                 )
                 canvas.drawRoundRect(rect, r, r, bodyPaint)
             } else if (tintPercent > 0 || pressedGlow > 0f) {
-                val aTop = (20 + tintPercent * 0.72f + pressedGlow * 45f).roundToInt().coerceIn(18, 160)
-                val aBot = (36 + tintPercent * 0.85f + pressedGlow * 25f).roundToInt().coerceIn(28, 175)
-                val lum = (30 + pressedGlow * 120f).roundToInt().coerceIn(30, 180)
+                // Bening seperti kristal kaca Apple (alpha sangat ringan agar latar belakang blur tetap hidup)
+                val aTop = (16 + tintPercent * 0.45f + pressedGlow * 40f).roundToInt().coerceIn(14, 110)
+                val aBot = (26 + tintPercent * 0.55f + pressedGlow * 25f).roundToInt().coerceIn(20, 125)
+                val lum = (255).let { (48 + pressedGlow * 130f).roundToInt().coerceIn(48, 210) }
                 bodyPaint.shader = LinearGradient(
                     0f, rect.top, 0f, rect.bottom,
-                    Color.argb(aTop, lum, lum + 4, lum + 16),
-                    Color.argb(aBot, 16, 18, 26),
+                    Color.argb(aTop, lum, lum + 2, lum + 8),
+                    Color.argb(aBot, 22, 24, 32),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawRoundRect(rect, r, r, bodyPaint)
@@ -913,35 +1496,35 @@ class Ios27ControlCenterView(
 
             val inset = 2f
             val innerRect = RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
-            val topSheen = ((if (active) 95 else 46) + pressedGlow * 90f).roundToInt().coerceAtMost(210)
-            val botSheen = ((if (active) 40 else 24) + pressedGlow * 55f).roundToInt().coerceAtMost(140)
+            val topSheen = ((if (active) 75 else 38) + pressedGlow * 85f).roundToInt().coerceAtMost(195)
+            val botSheen = ((if (active) 30 else 20) + pressedGlow * 50f).roundToInt().coerceAtMost(130)
             sheenPaint.shader = LinearGradient(
                 0f, innerRect.top, 0f, innerRect.bottom,
                 intArrayOf(
                     Color.argb(topSheen, 255, 255, 255),
-                    Color.argb((pressedGlow * 35f).roundToInt(), 255, 255, 255),
+                    Color.argb(0, 255, 255, 255),
                     Color.argb(0, 255, 255, 255),
                     Color.argb(botSheen, 255, 255, 255)
                 ),
-                floatArrayOf(0f, 0.25f, 0.78f, 1f),
+                floatArrayOf(0f, 0.22f, 0.80f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawRoundRect(innerRect, maxOf(1f, r - inset), maxOf(1f, r - inset), sheenPaint)
 
-            rimPaint.strokeWidth = 2.6f + pressedGlow * 1.1f
-            val hiRim = ((if (active) 220 else 190) + pressedGlow * 60f).roundToInt().coerceAtMost(255)
+            rimPaint.strokeWidth = 2.4f + pressedGlow * 1.0f
+            val hiRim = ((if (active) 230 else 200) + pressedGlow * 55f).roundToInt().coerceAtMost(255)
             rimPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
                     Color.argb(hiRim, 255, 255, 255),
-                    Color.argb(28 + (pressedGlow * 60f).roundToInt(), 255, 255, 255),
-                    Color.argb(24 + (pressedGlow * 50f).roundToInt(), 255, 255, 255),
-                    Color.argb((140 + pressedGlow * 80f).roundToInt().coerceAtMost(245), 255, 255, 255)
+                    Color.argb(30 + (pressedGlow * 55f).roundToInt(), 255, 255, 255),
+                    Color.argb(26 + (pressedGlow * 50f).roundToInt(), 255, 255, 255),
+                    Color.argb((150 + pressedGlow * 80f).roundToInt().coerceAtMost(245), 255, 255, 255)
                 ),
                 floatArrayOf(0f, 0.35f, 0.65f, 1f),
                 Shader.TileMode.CLAMP
             )
-            val s = 1.3f
+            val s = 1.2f
             canvas.drawRoundRect(rect.left + s, rect.top + s, rect.right - s, rect.bottom - s, r, r, rimPaint)
         }
 
